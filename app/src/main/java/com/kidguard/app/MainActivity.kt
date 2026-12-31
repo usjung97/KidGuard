@@ -35,6 +35,7 @@ class MainActivity : Activity() {
     private lateinit var store: Store
     private lateinit var policy: PolicyManager
     private lateinit var status: TextView
+    private lateinit var badge: TextView
     private lateinit var log: TextView
     private lateinit var setup: LinearLayout
     private lateinit var unlock: LinearLayout
@@ -53,7 +54,7 @@ class MainActivity : Activity() {
     private lateinit var exemptInput: EditText
     private var parentUnlocked = false
     private val handler = Handler(Looper.getMainLooper())
-    private val autoLock = Runnable { parentUnlocked = false; hideMasterCodes(); show(listOf("부모 설정을 자동으로 닫았습니다")); refresh() }
+    private val autoLock = Runnable { parentUnlocked = false; hideMasterCodes(); toast("부모 설정을 자동으로 닫았습니다"); refresh() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -61,7 +62,12 @@ class MainActivity : Activity() {
         policy = PolicyManager(this)
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 60, 40, 40) }
-        status = TextView(this).apply { textSize = 15f }
+        badge = TextView(this).apply {
+            textSize = 18f; setTypeface(null, android.graphics.Typeface.BOLD); setPadding(30, 24, 30, 24)
+            setTextColor(Color.WHITE)
+        }
+        root.addView(badge)
+        status = TextView(this).apply { textSize = 15f; setPadding(0, 20, 0, 0) }
         root.addView(status)
 
         setup = buildSetup(); root.addView(setup)
@@ -139,7 +145,7 @@ class MainActivity : Activity() {
         addView(code)
         addView(button("부모 설정 열기") {
             when (store.checkLocalCode(code.text.toString())) {
-                Store.CodeResult.OK -> { openParent(); show(listOf("10분 뒤 자동으로 닫힙니다")) }
+                Store.CodeResult.OK -> { openParent(); toast("부모 설정을 열었습니다 (10분 뒤 자동으로 닫힘)") }
                 Store.CodeResult.WRONG -> show(listOf("코드가 맞지 않습니다 (5번 틀리면 30분 잠김)"))
                 Store.CodeResult.LOCKED_OUT -> show(listOf("여러 번 틀려 잠시 후 다시 시도하세요"))
             }
@@ -167,7 +173,7 @@ class MainActivity : Activity() {
     private fun emailShownCodes() {
         val codes = shownCodes
         if (codes.isEmpty()) { show(listOf("보낼 마스터키가 화면에 없습니다. 새로 만드세요.")); return }
-        show(listOf("이메일 보내는 중..."))
+        toast("이메일 보내는 중...")
         Thread {
             val r = MailSender.sendCodes(this, codes)
             runOnUiThread {
@@ -238,7 +244,26 @@ class MainActivity : Activity() {
         lockdownBox = CheckBox(this@MainActivity).apply { text = "Always-on 락다운 (검증 2-3)" }
         addView(lockdownBox)
         addView(button("규칙 저장") { saveRules() })
-        addView(button("정책 적용") { show(policy.applyBaseline()); refresh() })
+        addView(button("정책 적용 (보호 기능 켜기·다시 켜기)") { show(policy.applyBaseline(), "정책 적용"); refresh() })
+
+        addView(title("보호 기능 일시 해제"))
+        addView(TextView(this@MainActivity).apply {
+            textSize = 12f
+            text = "VPN 필터, 시간제한, 설정 제한을 잠시 끕니다. 관리 권한과 앱 보호는 그대로라 언제든 '다시 켜기'로 되돌릴 수 있습니다."
+        })
+        val suspendMinutes = input("해제할 시간(분, 최대 1440)", number = true).apply { setText("60") }
+        addView(suspendMinutes)
+        addView(button("정한 시간 동안 일시 해제") {
+            val m = suspendMinutes.text.toString().toIntOrNull()?.takeIf { it in 1..1440 }
+            if (m == null) { show(listOf("✗ 시간은 1~1440분으로 넣어 주세요"), "일시 해제"); return@button }
+            show(policy.suspend(m), "일시 해제"); refresh()
+        })
+        addView(button("다시 켤 때까지 일시 해제") {
+            confirm("다시 켤 때까지 보호 기능을 끕니다.\n'다시 켜기'를 누르거나 문자 KG RESUME 을 보내야 다시 켜집니다. 계속할까요?") {
+                show(policy.suspend(null), "일시 해제"); refresh()
+            }
+        })
+        addView(button("다시 켜기") { show(policy.resume(), "다시 켜기"); refresh() })
         addView(button("사용 정보 접근 권한 열기 (LIMIT 규칙용)") {
             startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
         })
@@ -250,15 +275,19 @@ class MainActivity : Activity() {
         addView(button("지금 상태 문자 보내기") {
             val text = StatusReport.text(this@MainActivity)
             store.parentNumbers.forEach { StatusReport.send(this@MainActivity, it, text) }
-            show(listOf("보냄: $text"))
+            show(listOf("✓ 상태 문자를 보냈습니다", text))
         })
         if (BuildConfig.DEBUG) {
-            addView(button("[검증용] 모든 제한 해제") { show(policy.release()); refresh() })
+            addView(button("[검증용] 완전 해제 (관리 권한까지 삭제)") {
+                confirm("관리 권한(Device Owner)까지 지웁니다. 이 앱에서는 다시 켤 수 없고, USB 디버깅으로 adb 등록을 다시 하거나 초기화해야 합니다.\n\n잠시 끄려면 '일시 해제'를 쓰세요. 그래도 완전히 해제할까요?") {
+                    show(policy.release(), "완전 해제"); refresh()
+                }
+            })
         }
         addView(button("OTP 키 다시 만들기 (부모 폰 분실·노출 시)") { newOtpKey() })
         addView(button("마스터키 새로 만들기 (이전 마스터키는 모두 무효)") {
             newMasterCodes()
-            show(listOf("새 마스터키를 만들었습니다. 위의 노란 칸을 적어 두세요."))
+            show(listOf("✓ 새 마스터키를 만들었습니다. 노란 칸을 적어 두세요 (이전 마스터키는 무효)."))
         })
         addView(button("부모 설정 닫기") {
             parentUnlocked = false; handler.removeCallbacks(autoLock); hideMasterCodes(); show(emptyList()); refresh()
@@ -290,7 +319,7 @@ class MainActivity : Activity() {
         store.smtpUser = user
         if (pass.isNotEmpty()) store.smtpPassword = pass
         mailPass.text.clear() // 비밀번호는 다시 보여 주지 않는다
-        show(listOf("시험 메일 보내는 중..."))
+        toast("시험 메일 보내는 중...")
         Thread {
             val r = MailSender.send(this, kidguard.core.SmtpClient.Mail(user, to, "KidGuard 시험 메일",
                 "아들 폰의 KidGuard가 이 주소로 마스터키를 보낼 수 있습니다."))
@@ -359,6 +388,17 @@ class MainActivity : Activity() {
         }
         parent.visibility = if (showParent) View.VISIBLE else View.GONE
 
+        val now = System.currentTimeMillis()
+        val (badgeText, badgeColor) = when {
+            !policy.isDeviceOwner -> "관리 권한 없음 · 보호 꺼짐" to Color.rgb(120, 120, 120)
+            store.isSuspended(now) -> ("일시 해제 중 · " + if (store.suspendUntil == Store.SUSPEND_FOREVER) "다시 켤 때까지"
+                else java.text.SimpleDateFormat("HH:mm", java.util.Locale.KOREA).format(java.util.Date(store.suspendUntil)) + "까지") to Color.rgb(214, 120, 0)
+            store.isOpen(now) -> "보호 켜짐 · 인터넷 전체 허용 중" to Color.rgb(30, 110, 200)
+            else -> "보호 켜짐" to Color.rgb(30, 140, 70)
+        }
+        badge.text = badgeText
+        badge.setBackgroundColor(badgeColor)
+
         val left = ((store.openUntil - System.currentTimeMillis()) / 60_000).coerceAtLeast(0)
         status.text = buildString {
             appendLine("Device Owner: ${if (policy.isDeviceOwner) "예" else "아니오"}")
@@ -374,7 +414,37 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun show(lines: List<String>) { log.text = lines.joinToString("\n") }
+    /**
+     * 결과를 팝업으로 보여 준다. ✗ 가 하나라도 있으면 "일부 실패", ✓ 가 있으면 "적용했습니다".
+     * 같은 내용은 화면 아래 기록에도 남긴다.
+     */
+    private fun show(lines: List<String>, action: String? = null) {
+        log.text = lines.joinToString("\n")
+        if (lines.isEmpty() || isFinishing) return
+        val failed = lines.count { it.startsWith("✗") }
+        val ok = lines.count { it.startsWith("✓") }
+        val heading = when {
+            failed > 0 && ok > 0 -> "⚠️ 일부만 적용됨 (실패 ${failed}개)"
+            failed > 0 -> "✗ 적용되지 않았습니다"
+            ok > 0 -> "✓ 적용했습니다"
+            else -> "알림"
+        }
+        // 실패한 줄을 맨 위로
+        val body = (lines.filter { it.startsWith("✗") } + lines.filterNot { it.startsWith("✗") }).joinToString("\n")
+        android.app.AlertDialog.Builder(this)
+            .setTitle(if (action != null) "$action: $heading" else heading)
+            .setMessage(body)
+            .setPositiveButton("확인", null)
+            .show()
+    }
+
+    private fun toast(text: String) = android.widget.Toast.makeText(this, text, android.widget.Toast.LENGTH_SHORT).show()
+
+    private fun confirm(message: String, onYes: () -> Unit) {
+        android.app.AlertDialog.Builder(this).setMessage(message)
+            .setPositiveButton("계속") { _, _ -> onYes() }
+            .setNegativeButton("취소", null).show()
+    }
 
     private fun column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 20, 0, 0) }
     private fun title(t: String) = TextView(this).apply { text = t; textSize = 17f; setPadding(0, 20, 0, 10) }

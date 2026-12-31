@@ -51,6 +51,15 @@ object TimeLimits {
             LockScreenActivity.dismiss()
             return d
         }
+        // 보호 기능 일시 해제 중: 시간제한을 모두 풀어 둔다 (끝나면 SuspendTimer 가 다시 켬).
+        if (store.isSuspended()) {
+            store.internetBlocked = false
+            store.deviceLocked = false
+            store.suspendedByUs = policy.setSuspended(emptySet(), store.suspendedByUs)
+            store.lastDecisionText = "일시 해제 중"
+            LockScreenActivity.dismiss()
+            return Decision(false, false, emptySet(), listOf("일시 해제 중"))
+        }
 
         store.internetBlocked = d.internetBlocked
         store.deviceLocked = d.deviceLocked

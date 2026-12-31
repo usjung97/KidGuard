@@ -156,6 +156,11 @@ class SmsGateTest {
         assertEquals(Command.Accounts(10), p("ACCOUNTS 10"))
         assertEquals(Command.Accounts(0), p("ACCOUNTS 0"))
         assertNull(p("ACCOUNTS 120"))
+        assertEquals(Command.Suspend(30), p("SUSPEND 30"))
+        assertEquals(Command.Suspend(null), p("suspend all"))
+        assertNull(p("SUSPEND"))
+        assertNull(p("SUSPEND 2000"))
+        assertEquals(Command.Resume, p("RESUME"))
     }
 
     @Test fun `korean phone number formats are equal`() {
@@ -247,6 +252,8 @@ class SmsGateMasterTest {
         assertTrue(reply(send("KG RELEASE", state = s)).contains("할 수 없습니다"))
         assertTrue(reply(send("KG MASTER OFF", state = s)).contains("할 수 없습니다"))
         assertTrue(reply(send("KG MASTER NEW", state = s)).contains("할 수 없습니다"))
+        assertTrue(reply(send("KG SUSPEND ALL", state = s)).contains("할 수 없습니다"))
+        assertEquals(Command.Resume, assertIs<SmsAction.Run>(send("KG RESUME", state = s).action).command)
     }
 
     @Test fun `parent otp session can wipe master codes`() {

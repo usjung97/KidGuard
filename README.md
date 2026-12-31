@@ -71,7 +71,8 @@ OTP 코드를 앱이 알아서 붙이므로 Google Authenticator를 열 필요�
 | `REPORT HH:MM` / `REPORT OFF` | 매일 보고 문자 시각 / 끄기 |
 | `STATUS` / `RING` / `LOCK` | 상태 (폰 시각 포함) / 알람 울리기 / 화면 잠금 |
 | `HELP` / `END` | 명령 목록 / 관리 모드 닫기 |
-| `RELEASE` | 검증용: 모든 제한과 Device Owner 해제 |
+| `SUSPEND 분` / `SUSPEND ALL` / `RESUME` | 보호 기능 일시 해제 (정한 시간 / 다시 켤 때까지) / 다시 켜기 |
+| `RELEASE` | 검증용: 모든 제한과 Device Owner 해제 (앱에서 다시 켤 수 없음) |
 
 안전장치:
 - **관리 모드는 코드를 보낸 번호에만 열립니다.** 등록된 부모 번호가 아닌 곳의 문자는 답장 없이 무시합니다.
@@ -90,7 +91,7 @@ OTP 코드를 앱이 알아서 붙이므로 Google Authenticator를 열 필요�
 
 | 방법 | 누가 | 할 수 있는 것 |
 |---|---|---|
-| 빌린 폰에서 `KG ABCDE-FGHJK` 문자 | 부모 | 15분 관리 모드 (OTP와 같음, 단 `RELEASE`·`MASTER OFF` 제외). **등록 안 된 번호에서도 됩니다** |
+| 빌린 폰에서 `KG ABCDE-FGHJK` 문자 | 부모 | 15분 관리 모드 (OTP와 같음, 단 `RELEASE`·`SUSPEND`·`MASTER OFF`·`MASTER NEW` 제외). **등록 안 된 번호에서도 됩니다** |
 | 전화로 불러 주고 아이가 폰 화면에 입력 | 아이 | 정한 시간(최대 4시간) 동안 시간제한 해제, 원하면 인터넷 전체 열기. **규칙이나 키는 못 바꿈** |
 
 - 기기 잠금 중에도 쓸 수 있도록 **잠금 화면에 입력칸**이 있습니다.
@@ -162,6 +163,47 @@ LIMIT    com.google.android.youtube,com.kakao.talk 60  # 두 앱 합쳐 하루 6
 
 출력된 한 줄을 부모 폰에서 아들 폰으로 문자로 보내면 됩니다. 폰은 결과를 문자로 답장합니다.
 
+## 보호 기능 끄고 다시 켜기
+
+| 방법 | 효과 | 다시 켜기 |
+|---|---|---|
+| **일시 해제** (부모 설정, 부모 앱, `SUSPEND 분`/`SUSPEND ALL`) | VPN 필터, 시간제한, 설정 제한을 끔. 관리 권한, 앱 삭제·강제중지 차단, 초기화·안전 모드 차단, 문자 명령은 유지 | 시간이 지나면 자동, 또는 **다시 켜기** / `RESUME` / **정책 적용** |
+| **완전 해제** (부모 설정의 검증용 버튼, `RELEASE`) | 관리 권한(Device Owner)까지 삭제. 앱을 지울 수 있게 됨 | 앱에서는 불가. USB 디버깅으로 adb 등록을 다시 하거나 초기화 |
+
+아들 폰 설정 화면 맨 위의 색 띠가 지금 상태를 보여 줍니다: 초록 "보호 켜짐", 파랑 "인터넷 전체 허용 중", 주황 "일시 해제 중", 회색 "관리 권한 없음".
+버튼을 누르면 결과가 팝업으로 나옵니다 (✓ 적용, ✗ 실패한 항목과 이유가 맨 위).
+
+## 자동 릴리스 (GitHub Actions)
+
+`.github/workflows/release.yml`이 두 앱을 빌드하고 테스트한 뒤 GitHub 릴리스(시험판)에 올립니다.
+
+- **실행**: GitHub → **Actions** → **Release** → **Run workflow** → 태그 이름 입력(예: `v0.1-poc`) → Run.
+  또는 `v`로 시작하는 태그를 push.
+- 버전 이름은 태그에서, 버전 번호는 실행 번호에서 가져오므로 새 릴리스가 항상 이전보다 높은 번호를 가집니다.
+- 같은 태그로 다시 실행하면 실패합니다 (다른 태그 이름 사용).
+
+### 고정 서명 키 (실제로 쓰기 전에 꼭)
+**모든 버전을 같은 키로 서명해야** 이전 버전 위에 업데이트가 설치됩니다. 키가 없으면 실행할 때마다 다른 임시 키로 서명되고, 릴리스 설명에 경고가 붙습니다.
+
+1. PC(Java 설치)에서 키를 만듭니다. 비밀번호는 직접 정하세요.
+   ```
+   keytool -genkeypair -keystore kidguard-release.jks -alias kidguard -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=KidGuard"
+   ```
+2. 파일을 base64로 바꿉니다.
+   - Mac/Linux: `base64 -i kidguard-release.jks | tr -d '\n' > kidguard-release.b64`
+   - Windows PowerShell: `[Convert]::ToBase64String([IO.File]::ReadAllBytes("kidguard-release.jks")) > kidguard-release.b64`
+3. 저장소 **Settings → Secrets and variables → Actions → New repository secret** 에 4개를 넣습니다.
+
+   | 이름 | 값 |
+   |---|---|
+   | `KIDGUARD_KEYSTORE_BASE64` | `kidguard-release.b64` 파일 내용 |
+   | `KIDGUARD_KEYSTORE_PASSWORD` | 1번에서 정한 키스토어 비밀번호 |
+   | `KIDGUARD_KEY_ALIAS` | `kidguard` |
+   | `KIDGUARD_KEY_PASSWORD` | 1번에서 정한 키 비밀번호 (보통 키스토어 비밀번호와 같음) |
+4. `kidguard-release.jks`와 비밀번호는 **이 저장소 밖에** 따로 보관하세요 (예: 별도 비공개 저장소, 비밀번호 관리자). 잃어버리면 업데이트할 수 없습니다.
+
+⚠️ 이미 다른 키로 서명된 앱이 폰에 있으면, 고정 키 버전으로 바꿀 때 한 번은 앱을 지우고 다시 설치해야 합니다 (아들 폰은 `RELEASE` 후 다시 등록).
+
 ## 빌드
 
 ```
@@ -171,7 +213,7 @@ LIMIT    com.google.android.youtube,com.kakao.talk 60  # 두 앱 합쳐 하루 6
 
 ## 실기기 검증 절차
 
-준비물, 설치·등록 방법, 52개 확인 항목과 기록표는 **[VERIFY.md](VERIFY.md)** 에 있습니다.
+준비물, 설치·등록 방법, 59개 확인 항목과 기록표는 **[VERIFY.md](VERIFY.md)** 에 있습니다.
 
 ### 2-3, 2-4가 중요한 이유
 이번 VPN은 **DNS만** 걸러냅니다. 그래서:

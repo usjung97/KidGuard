@@ -19,6 +19,13 @@ class PolicyManager(private val context: Context) {
 
     val isDeviceOwner: Boolean get() = dpm.isDeviceOwnerApp(pkg)
 
+    /** 일시 해제 중에도 유지하는 제한: 이 앱 자체를 지키는 것들. */
+    private val KEEP_WHILE_SUSPENDED = setOf(
+        UserManager.DISALLOW_FACTORY_RESET,
+        UserManager.DISALLOW_SAFE_BOOT,
+        UserManager.DISALLOW_APPS_CONTROL,
+    )
+
     /** 우회 경로를 막는 사용자 제한. 이름 → 설명. */
     private val restrictions: Map<String, String> = buildMap {
         put(UserManager.DISALLOW_FACTORY_RESET, "설정에서 초기화")
@@ -51,6 +58,9 @@ class PolicyManager(private val context: Context) {
     fun applyBaseline(): List<String> {
         if (!isDeviceOwner) return listOf("✗ Device Owner가 아님: README의 1단계를 먼저 하세요")
         val log = mutableListOf<String>()
+        // 정책 적용은 곧 "다시 켜기"이기도 하다: 일시 해제 중이면 끝낸다.
+        if (Store.get(context).isSuspended()) log += "- 일시 해제를 끝내고 보호 기능을 다시 켭니다"
+        Store.get(context).suspendUntil = 0
         fun step(label: String, block: () -> Unit) {
             log += try { block(); "✓ $label" } catch (e: Exception) { "✗ $label: ${e.javaClass.simpleName} ${e.message}" }
         }
@@ -101,6 +111,38 @@ class PolicyManager(private val context: Context) {
         return log
     }
 
+    /**
+     * 보호 기능 일시 해제. 관리 권한(Device Owner)과 앱 보호(삭제·강제중지·초기화·안전 모드 차단)는 그대로 두고,
+     * 나머지 제한·VPN 필터·시간제한을 끈다. [resume] 이나 "정책 적용"으로 되돌린다.
+     * @param minutes null 이면 다시 켤 때까지
+     */
+    fun suspend(minutes: Int?): List<String> {
+        if (!isDeviceOwner) return listOf("✗ Device Owner가 아님")
+        val store = Store.get(context)
+        val until = if (minutes == null) Store.SUSPEND_FOREVER else System.currentTimeMillis() + minutes * 60_000L
+        store.suspendUntil = until
+        val log = mutableListOf<String>()
+        restrictions.keys.filter { it !in KEEP_WHILE_SUSPENDED }.forEach { key ->
+            runCatching { dpm.clearUserRestriction(admin, key) }.onFailure { log += "✗ 제한 풀기 실패: $key" }
+        }
+        runCatching { InternetGate.apply(context) }.onFailure { log += "✗ VPN 끄기 실패: ${it.message}" }
+        TimeLimits.enforce(context)
+        if (minutes != null) SuspendTimer.schedule(context, until)
+        log.add(0, "✓ 보호 기능을 " + (if (minutes == null) "다시 켤 때까지" else "${minutes}분 동안") + " 껐습니다")
+        log += "- 그대로 유지: 관리 권한, 앱 삭제·강제중지 차단, 초기화·안전 모드 차단, 문자 명령"
+        log += "- 다시 켜기: 부모 설정의 '다시 켜기' 또는 문자 KG RESUME"
+        return log
+    }
+
+    /** 일시 해제를 끝내고 모든 보호 기능을 다시 켠다. */
+    fun resume(): List<String> = applyBaseline()
+
+    /** 일시 해제 시간이 지났으면 다시 켠다 (알람, 부팅 때). */
+    fun resumeIfExpired() {
+        val until = Store.get(context).suspendUntil
+        if (until in 1..System.currentTimeMillis()) runCatching { resume() }
+    }
+
     /** Always-on VPN 지정. null 이면 해제. */
     fun setAlwaysOnVpn(enabled: Boolean, lockdown: Boolean) {
         // 락다운이어도 이 앱은 VPN 밖 통신을 허용 (VPN에서 빠진 앱은 락다운 허용 목록에 있어야 통신 가능)
@@ -132,17 +174,17 @@ class PolicyManager(private val context: Context) {
      * 0 이면 바로 막는다.
      */
     fun openAccounts(minutes: Int): String {
-        if (!isDeviceOwner) return "Device Owner가 아니라서 계정 제한이 없습니다"
+        if (!isDeviceOwner) return "✗ Device Owner가 아니라서 계정 제한이 없습니다"
         val store = Store.get(context)
         if (minutes <= 0) {
             store.accountsUntil = 0
             dpm.addUserRestriction(admin, UserManager.DISALLOW_MODIFY_ACCOUNTS)
-            return "계정 추가를 다시 막았습니다"
+            return "✓ 계정 추가를 다시 막았습니다"
         }
         store.accountsUntil = System.currentTimeMillis() + minutes * 60_000L
         dpm.clearUserRestriction(admin, UserManager.DISALLOW_MODIFY_ACCOUNTS)
         AccountTimer.schedule(context, store.accountsUntil)
-        return "${minutes}분 동안 계정 추가를 허용합니다 (설정 → 계정 및 백업 → 계정 관리)"
+        return "✓ ${minutes}분 동안 계정 추가를 허용합니다 (설정 → 계정 및 백업 → 계정 관리)"
     }
 
     /** 계정 허용 시간이 지났으면 다시 막는다 (알람, 부팅 때). */

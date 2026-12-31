@@ -82,6 +82,7 @@ class ParentLinkTest {
         val s = assertNotNull(KidStatus.parse(text))
         assertEquals(KidStatus("21:03", true, true, 12, 7, "앱정지 1개 (4번째 규칙)", "youtube 35/60분"), s)
         assertNull(KidStatus.parse("[KidGuard] OPEN: OK 30분"))
+        assertEquals("14:30까지", KidStatus.parse("[KidGuard] 폰시각 13:00 | DO=예 | 일시해제 14:30까지 | 지금: 일시 해제 중")?.suspended)
     }
 
     @Test fun `clock drift across midnight`() {

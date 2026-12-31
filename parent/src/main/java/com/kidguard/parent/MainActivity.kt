@@ -196,6 +196,7 @@ class MainActivity : Activity() {
         }
         return buildString {
             appendLine("받은 시각: $at (${if (ago < 1) "방금" else "${ago}분 전"})")
+            s.suspended?.let { appendLine("⚠️ 보호 기능 일시 해제 중 ($it)") }
             appendLine("지금 제한: ${s.now ?: "-"}")
             if (s.openMinutes > 0) appendLine("인터넷 전체 허용: ${s.openMinutes}분 남음")
             s.usage?.let { appendLine("오늘 사용량: $it") }
@@ -230,6 +231,19 @@ class MainActivity : Activity() {
             button("관리 모드 닫기") { send("END") },
         ))
         addView(small("'시간 더 주기'는 시간 규칙으로 잠긴 것도 풀어 줍니다. '잠금 풀기'는 '지금 잠그기'만 취소합니다."))
+
+        addView(title("보호 기능 일시 해제"))
+        addView(small("VPN 필터, 시간제한, 설정 제한을 잠시 모두 끕니다. 관리 권한은 남아 있어 '다시 켜기'로 언제든 되돌립니다."))
+        addView(row(
+            button("시간만큼 일시 해제") {
+                minutes.text.toString().toIntOrNull()?.takeIf { it in 1..1440 }?.let { send("SUSPEND $it") }
+                    ?: notice("시간은 1~1440분으로 넣어 주세요")
+            },
+            button("다시 켜기") { send("RESUME") },
+        ))
+        addView(button("다시 켤 때까지 일시 해제") {
+            confirm("다시 켤 때까지 아들 폰의 보호 기능을 모두 끕니다. '다시 켜기'를 눌러야 다시 켜집니다. 보낼까요?") { send("SUSPEND ALL") }
+        })
     }
 
     private fun mins(max: Int): Int? = minutes.text.toString().toIntOrNull()?.takeIf { it in 1..max }

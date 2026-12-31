@@ -96,6 +96,11 @@ class SmsCommandReceiver : BroadcastReceiver() {
             Command.Blocked -> FilterVpnService.recentBlocked().take(15)
                 .joinToString("\n") { (n, c) -> "$n ($c)" }.ifEmpty { "최근 차단 없음 (VPN이 꺼져 있거나 재시작 직후)" }
             is Command.Accounts -> policy.openAccounts(command.minutes)
+            is Command.Suspend -> policy.suspend(command.minutes).first()
+            Command.Resume -> policy.resume().let { log ->
+                val fails = log.count { it.startsWith("✗") }
+                if (fails == 0) "보호 기능을 다시 켰습니다" else "다시 켰지만 ${fails}개 항목 실패: " + log.filter { it.startsWith("✗") }.joinToString("; ")
+            }
             Command.MasterOff -> { store.master = null; "남은 마스터키를 모두 없앴습니다. 폰 화면의 부모 설정에서 새로 만드세요" }
             is Command.Report -> {
                 store.reportMinute = command.minuteOfDay

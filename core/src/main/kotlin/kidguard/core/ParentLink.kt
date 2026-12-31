@@ -81,6 +81,8 @@ data class KidStatus(
     val masterLeft: Int? = null,
     val now: String? = null,
     val usage: String? = null,
+    /** 일시 해제 중이면 그 설명 (예: "14:30까지", "다시 켤 때까지"). */
+    val suspended: String? = null,
 ) {
     companion object {
         fun parse(text: String): KidStatus? {
@@ -95,6 +97,7 @@ data class KidStatus(
                 p.startsWith("마스터키") -> s.copy(masterLeft = Regex("\\d+").find(p)?.value?.toInt())
                 p.startsWith("지금:") -> s.copy(now = p.removePrefix("지금:").trim())
                 p.startsWith("사용량:") -> s.copy(usage = p.removePrefix("사용량:").trim())
+                p.startsWith("일시해제") -> s.copy(suspended = p.removePrefix("일시해제").trim())
                 else -> s
             }
             return s

@@ -49,6 +49,12 @@ sealed class Command(val verb: String) {
     data object AppList : Command("APPLIST")
     /** 최근 차단된 사이트 목록 (어떤 주소를 허용해야 앱이 동작하는지 찾기). */
     data object Blocked : Command("BLOCKED")
+    /**
+     * 보호 기능을 잠시 모두 끈다 (관리 권한은 유지하므로 RESUME 이나 폰 화면의 "다시 켜기"로 되돌릴 수 있다).
+     * minutes 가 null 이면 다시 켤 때까지.
+     */
+    data class Suspend(val minutes: Int?) : Command("SUSPEND")
+    data object Resume : Command("RESUME")
     /** n분 동안 계정 추가를 허용 (삼성페이용 삼성 계정 등록). 0 이면 바로 닫기. */
     data class Accounts(val minutes: Int) : Command("ACCOUNTS")
 
@@ -57,6 +63,7 @@ sealed class Command(val verb: String) {
         const val MAX_BONUS_MINUTES = 240
         const val MAX_PAUSE_MINUTES = 720
         const val MAX_ACCOUNT_MINUTES = 60
+        const val MAX_SUSPEND_MINUTES = 1440
 
         /** "OPEN 30" 같은 명령 부분을 해석한다. 이해할 수 없으면 null. */
         fun parse(tokens: List<String>): Command? {
@@ -83,6 +90,11 @@ sealed class Command(val verb: String) {
                     else Regex("^(\\d{1,2}):(\\d{2})$").matchEntire(a)?.destructured
                         ?.let { (h, m) -> h.toInt() * 60 + m.toInt() }
                         ?.takeIf { it in 0 until 1440 && a.substringAfter(':').toInt() < 60 }?.let { Report(it) }
+                }
+                "RESUME" -> noArg(Resume)
+                "SUSPEND" -> when {
+                    args.singleOrNull()?.uppercase() == "ALL" -> Suspend(null)
+                    else -> minutes(1..MAX_SUSPEND_MINUTES)?.let { Suspend(it) }
                 }
                 "EXEMPTS" -> noArg(Exempts)
                 "APPLIST" -> noArg(AppList)
@@ -154,7 +166,7 @@ object SmsGate {
     const val MASTER_MAX_FAILURES = 10
     const val MASTER_LOCKOUT_MS = 60 * 60_000L
     /** 마스터키로 연 관리 모드에서는 쓸 수 없는 명령. */
-    val MASTER_FORBIDDEN = setOf("RELEASE", "MASTER OFF", "MASTER NEW")
+    val MASTER_FORBIDDEN = setOf("RELEASE", "MASTER OFF", "MASTER NEW", "SUSPEND")
 
     val HELP = """
         KG <OTP코드>: 관리 모드 열기(15분)
@@ -166,6 +178,7 @@ object SmsGate {
         APPLIST: 설치된 앱 / BLOCKED: 최근 차단된 사이트
         EXEMPT ADD 패키지 / EXEMPT DEL 패키지 / EXEMPTS: 필터 제외 앱
         ACCOUNTS 분: 계정 추가 허용 (0=닫기)
+        SUSPEND 분|ALL: 보호 기능 일시 해제 / RESUME: 다시 켜기
         MASTER NEW: 새 마스터키를 이메일로 / MASTER OFF: 모두 없애기
         END: 관리 모드 닫기
     """.trimIndent()

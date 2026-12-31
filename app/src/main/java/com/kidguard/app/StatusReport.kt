@@ -29,6 +29,10 @@ object StatusReport {
             "DO=${if (PolicyManager(context).isDeviceOwner) "예" else "아니오"}",
             "VPN=${if (FilterVpnService.running != null) "켜짐" else "꺼짐"}",
         )
+        if (store.isSuspended(now)) {
+            parts += "일시해제 " + if (store.suspendUntil == Store.SUSPEND_FOREVER) "다시 켤 때까지"
+            else java.text.SimpleDateFormat("HH:mm", java.util.Locale.KOREA).format(java.util.Date(store.suspendUntil)) + "까지"
+        }
         if (open > 0) parts += "인터넷전체허용 ${open}분"
         parts += "마스터키 ${store.masterRemaining}개"
         parts += "지금: ${store.lastDecisionText.ifEmpty { "-" }}"

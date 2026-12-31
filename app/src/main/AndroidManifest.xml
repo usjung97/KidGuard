@@ -88,6 +88,11 @@
             android:exported="false" />
 
         <receiver
+            android:name=".SuspendTimer$Receiver"
+            android:directBootAware="true"
+            android:exported="false" />
+
+        <receiver
             android:name=".AccountTimer$Receiver"
             android:directBootAware="true"
             android:exported="false" />

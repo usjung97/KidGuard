@@ -19,13 +19,14 @@ object InternetGate {
     fun apply(context: Context) {
         val store = Store.get(context)
         val policy = PolicyManager(context)
-        val open = store.isOpen()
+        // 인터넷 전체 허용(OPEN) 중이거나 보호 기능 일시 해제 중이면 VPN 필터를 끈다.
+        val open = store.isOpen() || store.isSuspended()
         Log.i(TAG, "InternetGate.apply open=$open lockdown=${store.lockdown}")
 
         if (open) {
             if (policy.isDeviceOwner) policy.setAlwaysOnVpn(false, false)
             FilterVpnService.running?.shutdown()
-            scheduleClose(context, store.openUntil)
+            if (store.isOpen()) scheduleClose(context, store.openUntil)
         } else {
             if (policy.isDeviceOwner) policy.setAlwaysOnVpn(true, store.lockdown)
             // Always-on 지정만으로 시스템이 VPN을 시작하는지가 검증 항목이다.
@@ -71,6 +72,7 @@ class BootReceiver : BroadcastReceiver() {
             TimeLimits.enforce(context)
             StatusReport.scheduleDaily(context)
             PolicyManager(context).closeAccountsIfExpired()
+            PolicyManager(context).resumeIfExpired()
         }
     }
 }

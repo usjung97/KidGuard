@@ -140,6 +140,10 @@ class Store private constructor(private val prefs: SharedPreferences) {
         get() = prefs.getStringSet(K_EXEMPT, emptySet())!!.toSortedSet()
         set(v) = prefs.edit().putStringSet(K_EXEMPT, v).apply()
 
+    /** 보호 기능 일시 해제가 끝나는 시각(ms). 0 이면 보호 중, [SUSPEND_FOREVER] 면 다시 켤 때까지. */
+    var suspendUntil by long(K_SUSPEND_UNTIL)
+    fun isSuspended(now: Long = System.currentTimeMillis()) = suspendUntil > now
+
     /** 계정 추가 허용이 끝나는 시각(ms). 삼성페이용 삼성 계정 등록 때만 잠시 연다. */
     var accountsUntil by long(K_ACCOUNTS_UNTIL)
 
@@ -226,6 +230,8 @@ class Store private constructor(private val prefs: SharedPreferences) {
         private const val K_M_SALT = "master_salt"
         private const val K_EXEMPT = "exempt_apps"
         private const val K_ACCOUNTS_UNTIL = "accounts_until"
+        private const val K_SUSPEND_UNTIL = "suspend_until"
+        const val SUSPEND_FOREVER = Long.MAX_VALUE
         private const val K_MAIL_TO = "mail_to"
         private const val K_SMTP_USER = "smtp_user"
         private const val K_SMTP_PASS = "smtp_pass"

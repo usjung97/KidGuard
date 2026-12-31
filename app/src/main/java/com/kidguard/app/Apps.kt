@@ -58,9 +58,9 @@ object Apps {
     fun exemptSamsungPay(context: Context): String {
         val policy = PolicyManager(context)
         val found = SAMSUNG_PAY_CANDIDATES.filter { policy.isInstalled(it.first) }
-        if (found.isEmpty()) return "삼성페이 관련 앱을 찾지 못했습니다. KG APPLIST 로 이름을 확인해 주세요"
+        if (found.isEmpty()) return "✗ 삼성페이 관련 앱을 찾지 못했습니다. KG APPLIST 로 이름을 확인해 주세요"
         setExempt(context, Store.get(context).exemptApps + found.map { it.first })
-        return "필터 제외에 추가: " + found.joinToString(", ") { it.second }
+        return "✓ 필터 제외에 추가: " + found.joinToString(", ") { it.second }
     }
 }
 
@@ -76,5 +76,20 @@ object AccountTimer {
 
     class Receiver : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = PolicyManager(context).closeAccountsIfExpired()
+    }
+}
+
+/** 보호 기능 일시 해제 시간이 끝나면 다시 켠다. */
+object SuspendTimer {
+    fun schedule(context: Context, at: Long) {
+        val pi = PendingIntent.getBroadcast(
+            context, 4, Intent(context, Receiver::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        context.getSystemService(AlarmManager::class.java).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+    }
+
+    class Receiver : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = PolicyManager(context).resumeIfExpired()
     }
 }
