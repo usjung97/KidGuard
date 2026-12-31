@@ -10,6 +10,8 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         google()
+        // Maven Central 의 Google 미러를 먼저 쓴다 (Maven Central 이 요청을 막을 때(429)가 있어서)
+        maven("https://maven-central.storage-download.googleapis.com/maven2/")
         mavenCentral()
     }
 }
@@ -25,8 +27,9 @@ val hasSdk = System.getenv("ANDROID_HOME") != null ||
     System.getenv("ANDROID_SDK_ROOT") != null ||
     file("local.properties").let { it.exists() && it.readText().contains("sdk.dir") }
 if (hasSdk) {
-    include(":app")     // 아들 폰 앱
-    include(":parent")  // 부모 폰 앱
+    include(":ui")      // 두 앱이 함께 쓰는 화면 부품 (디자인, 규칙 편집기)
+    include(":app")     // 자녀 폰 앱
+    include(":parent")  // 보호자 폰 앱
 } else {
     println("[kidguard] Android SDK not found: building :core only")
 }

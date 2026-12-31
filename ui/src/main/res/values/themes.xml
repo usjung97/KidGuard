@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 두 앱 공통 테마: 밝은 배경, 파란 강조색 -->
+    <style name="KidGuardTheme" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:colorPrimary">#2F5BEA</item>
+        <item name="android:colorPrimaryDark">#F3F5F9</item>
+        <item name="android:colorAccent">#2F5BEA</item>
+        <item name="android:windowBackground">@color/kg_background</item>
+        <item name="android:statusBarColor">@color/kg_background</item>
+        <item name="android:navigationBarColor">@color/kg_background</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+
+    <!-- 잠금 화면용 어두운 테마 -->
+    <style name="KidGuardTheme.Dark" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#8FA8FF</item>
+        <item name="android:windowBackground">@color/kg_night</item>
+        <item name="android:statusBarColor">@color/kg_night</item>
+        <item name="android:navigationBarColor">@color/kg_night</item>
+    </style>
+
+    <color name="kg_background">#F3F5F9</color>
+    <color name="kg_night">#141A2E</color>
+</resources>

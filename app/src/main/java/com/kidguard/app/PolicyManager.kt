@@ -130,7 +130,7 @@ class PolicyManager(private val context: Context) {
         if (minutes != null) SuspendTimer.schedule(context, until)
         log.add(0, "✓ 보호 기능을 " + (if (minutes == null) "다시 켤 때까지" else "${minutes}분 동안") + " 껐습니다")
         log += "- 그대로 유지: 관리 권한, 앱 삭제·강제중지 차단, 초기화·안전 모드 차단, 문자 명령"
-        log += "- 다시 켜기: 부모 설정의 '다시 켜기' 또는 문자 KG RESUME"
+        log += "- 다시 켜기: 보호자 설정 → 보호 상태 → 다시 켜기, 또는 보호자 앱의 '다시 켜기'"
         return log
     }
 

@@ -14,6 +14,7 @@ import kidguard.core.Base32
 import kidguard.core.KidStatus
 import kidguard.core.ParentLink
 import kidguard.core.PhoneNumbers
+import kidguard.core.ReplyParser
 import kidguard.core.Totp
 import org.json.JSONArray
 import org.json.JSONObject
@@ -68,6 +69,33 @@ class ParentStore private constructor(private val prefs: SharedPreferences) {
 
     fun clearLog() = prefs.edit().putString("log", "[]").apply()
 
+    // ---------- 명령별 마지막 답장 (규칙 목록, 허용 사이트 등 화면에 보여 줄 내용) ----------
+
+    data class Saved(val atMs: Long, val body: String)
+
+    fun reply(verb: String): Saved? = JSONObject(prefs.getString("replies", "{}")!!).optJSONObject(verb)
+        ?.let { Saved(it.getLong("t"), it.getString("b")) }
+
+    @Synchronized
+    fun saveReply(verb: String, body: String, atMs: Long) {
+        val o = JSONObject(prefs.getString("replies", "{}")!!)
+        o.put(verb, JSONObject().put("t", atMs).put("b", body))
+        prefs.edit().putString("replies", o.toString()).apply()
+    }
+
+    /** 응답을 기다리는 명령 ("RULES" 등)과 보낸 시각. */
+    var awaiting: String?
+        get() = prefs.getString("awaiting", null)
+        set(v) = prefs.edit().putString("awaiting", v).putLong("awaiting_at", if (v == null) 0 else System.currentTimeMillis()).apply()
+    val awaitingSince: Long get() = prefs.getLong("awaiting_at", 0)
+
+    /** 자녀 폰에서 받은 설치된 앱 목록 (이름, 패키지). */
+    val apps: List<Pair<String, String>> get() = reply("APPLIST")?.let { ReplyParser.apps(it.body) } ?: emptyList()
+    fun appLabel(pkg: String) = (apps + exempts).firstOrNull { it.second == pkg }?.first ?: pkg.substringAfterLast('.')
+    val exempts: List<Pair<String, String>> get() = reply("EXEMPTS")?.let { ReplyParser.apps(it.body) } ?: emptyList()
+    val sites: List<String> get() = reply("SITES")?.let { ReplyParser.sites(it.body) } ?: emptyList()
+    val rules: List<String> get() = reply("RULES")?.let { ReplyParser.rules(it.body) } ?: emptyList()
+
     companion object {
         private const val MAX_LOG = 100
         fun get(context: Context) =
@@ -101,6 +129,7 @@ object Link {
             return "다음 코드가 나오면 ${wait / 1000}초 뒤 자동으로 보냅니다"
         }
         store.link = plan.state
+        store.awaiting = command.trim().ifEmpty { "관리 모드" }
         sms(context, store.kidNumber, plan.message)
         store.addLog(ParentStore.Entry(now, true, plan.message))
         listener?.invoke()
@@ -113,6 +142,8 @@ object Link {
         val now = System.currentTimeMillis()
         store.addLog(ParentStore.Entry(now, false, text))
         if (text.contains("폰시각")) { store.lastStatusText = text; store.lastStatusAt = now }
+        remember(store, text, now)
+        store.awaiting = null
 
         store.secret?.let { secret ->
             val effect = ParentLink.onReply(secret, now, store.link, text)
@@ -124,6 +155,25 @@ object Link {
             }
         }
         listener?.invoke()
+    }
+
+    /** 목록 답장은 저장하고, 허용·제외 같은 단건 답장은 저장된 목록에 바로 반영한다. */
+    private fun remember(store: ParentStore, text: String, now: Long) {
+        val r = ReplyParser.parse(text)
+        val verb = r.verb ?: return
+        val arg = store.link.lastCommand?.split(' ')?.drop(if (verb.contains(' ')) 2 else 1)?.joinToString(" ").orEmpty()
+        when (verb) {
+            "RULES", "SITES", "EXEMPTS", "APPLIST", "BLOCKED" -> store.saveReply(verb, r.body, now)
+            // 규칙 추가·삭제 답장에는 새 목록이 들어 있다
+            "RULE ADD", "RULE DEL" -> if (ReplyParser.rules(r.body).isNotEmpty() || r.body.contains("규칙 없음"))
+                store.saveReply("RULES", r.body.lines().filter { Regex("^\\d+\\)").containsMatchIn(it) || it.contains("규칙 없음") }.joinToString("\n"), now)
+            "ALLOW" -> if (r.body.startsWith("OK") && arg.isNotEmpty()) store.saveReply("SITES", (store.sites + arg).distinct().sorted().joinToString(", "), now)
+            "DENY" -> if (r.body.startsWith("OK") && arg.isNotEmpty()) store.saveReply("SITES", (store.sites - arg).joinToString(", ").ifEmpty { "없음" }, now)
+            "EXEMPT ADD" -> if (r.body.startsWith("필터 제외") && arg.isNotEmpty())
+                store.saveReply("EXEMPTS", (store.exempts.filter { it.second != arg } + (store.appLabel(arg) to arg)).joinToString("\n") { "${it.first}=${it.second}" }, now)
+            "EXEMPT DEL" -> if (arg.isNotEmpty())
+                store.saveReply("EXEMPTS", store.exempts.filter { it.second != arg }.joinToString("\n") { "${it.first}=${it.second}" }.ifEmpty { "없음" }, now)
+        }
     }
 
     private fun sms(context: Context, to: String, text: String) {

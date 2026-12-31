@@ -101,7 +101,7 @@ class SmsCommandReceiver : BroadcastReceiver() {
                 val fails = log.count { it.startsWith("✗") }
                 if (fails == 0) "보호 기능을 다시 켰습니다" else "다시 켰지만 ${fails}개 항목 실패: " + log.filter { it.startsWith("✗") }.joinToString("; ")
             }
-            Command.MasterOff -> { store.master = null; "남은 마스터키를 모두 없앴습니다. 폰 화면의 부모 설정에서 새로 만드세요" }
+            Command.MasterOff -> { store.master = null; "남은 비상 마스터키를 모두 없앴습니다. 자녀 폰의 보호자 설정 → 비상 마스터키에서 새로 만드세요" }
             is Command.Report -> {
                 store.reportMinute = command.minuteOfDay
                 StatusReport.scheduleDaily(context)

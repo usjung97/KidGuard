@@ -83,18 +83,18 @@ object MasterMail {
     fun compose(from: String, to: String, codes: List<String>, createdAt: ZonedDateTime): SmtpClient.Mail {
         val stamp = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").format(createdAt)
         val body = buildString {
-            appendLine("KidGuard 마스터키가 새로 만들어졌습니다 ($stamp).")
-            appendLine("이전 마스터키는 모두 쓸 수 없게 되었습니다.")
+            appendLine("KidGuard 비상 마스터키가 새로 만들어졌습니다 ($stamp).")
+            appendLine("이전 비상 마스터키는 모두 쓸 수 없게 되었습니다.")
             appendLine()
             codes.forEachIndexed { i, c -> appendLine("${i + 1}. $c") }
             appendLine()
             appendLine("쓰는 법 (각 코드는 한 번만 쓸 수 있습니다)")
-            appendLine("- 빌린 폰에서 아들 폰으로 문자: KG ${codes.firstOrNull() ?: "ABCDE-FGHJK"}")
+            appendLine("- 빌린 휴대폰에서 자녀 폰으로 문자: KG ${codes.firstOrNull() ?: "ABCDE-FGHJK"}")
             appendLine("  → 15분 동안 문자 관리 모드 (KG HELP 로 명령 보기)")
-            appendLine("- 아들에게 코드 하나를 불러 주고 폰 화면(잠금 화면 포함)에 넣게 하기")
+            appendLine("- 자녀에게 코드 하나를 불러 주고 자녀 폰 화면(잠금 화면 포함)에 넣게 하기")
             appendLine("  → 정한 시간 동안만 제한 해제")
             appendLine()
-            appendLine("이 메일은 아들이 볼 수 없는 곳에 보관하세요.")
+            appendLine("이 메일은 자녀가 볼 수 없는 곳에 보관하세요.")
         }
         return SmtpClient.Mail(from, to, "KidGuard 마스터키 ($stamp)", body)
     }

@@ -2,30 +2,33 @@ package com.kidguard.parent
 
 import android.Manifest
 import android.app.Activity
-import android.app.AlertDialog
 import android.app.KeyguardManager
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
 import android.view.Gravity
-import android.view.View
-import android.widget.Button
-import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
+import com.kidguard.ui.ButtonStyle
+import com.kidguard.ui.Dialogs
+import com.kidguard.ui.Navigator
+import com.kidguard.ui.Navigator.Screen
+import com.kidguard.ui.Palette
+import com.kidguard.ui.RuleEditor
+import com.kidguard.ui.Tone
+import com.kidguard.ui.Ui
+import com.kidguard.ui.bigCode
+import com.kidguard.ui.ruleList
 import kidguard.core.Base32
 import kidguard.core.Domains
 import kidguard.core.KidStatus
-import kidguard.core.Packages
-import kidguard.core.TimeRuleParser
+import kidguard.core.ParentLink
+import kidguard.core.ReplyParser
+import kidguard.core.RuleText
 import kidguard.core.Totp
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -33,67 +36,43 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * 부모 폰 화면: 아들 폰 상태 보기와 제어.
- * 버튼을 누르면 OTP 코드를 붙인 명령 문자를 아들 폰으로 보내고, 답장을 받아 상태를 갱신한다.
+ * 보호자 폰 화면: 자녀 폰 상태 보기와 제어.
+ * 버튼을 누르면 OTP 코드를 붙인 명령 문자를 자녀 폰으로 보내고, 답장을 받아 화면을 갱신한다.
  */
 class MainActivity : Activity() {
     private lateinit var store: ParentStore
-    private lateinit var notice: TextView
-    private lateinit var setup: LinearLayout
-    private lateinit var statusBox: TextView
-    private lateinit var lastReply: TextView
-    private lateinit var logBox: TextView
-    private lateinit var codeBox: TextView
-    private lateinit var minutes: EditText
+    private lateinit var ui: Ui
+    internal lateinit var nav: Navigator
     private val handler = Handler(Looper.getMainLooper())
     private var authedAt = 0L
-    /** 화면 잠금 확인 창이 떠 있는 중 (돌아올 때 onStart 가 먼저 불려 다시 띄우지 않도록). */
     private var authPending = false
-    private var showSetup = false
+    /** 코드 화면이 열려 있으면 1초마다 갱신할 글자. */
+    private var codeView: TextView? = null
+    private var codeLeftView: TextView? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = ParentStore.get(this)
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 48, 32, 48) }
-
-        root.addView(TextView(this).apply { text = "KidGuard 부모"; textSize = 22f; setTypeface(null, Typeface.BOLD) })
-        notice = TextView(this).apply {
-            textSize = 14f; setPadding(24, 16, 24, 16); setBackgroundColor(Color.rgb(255, 243, 205)); visibility = View.GONE
-        }
-        root.addView(notice)
-
-        setup = buildSetup(); root.addView(setup)
-        root.addView(buildStatus())
-        root.addView(buildQuick())
-        root.addView(section("규칙 (시간제한)", buildRules()))
-        root.addView(section("허용 사이트", buildSites()))
-        root.addView(section("금융 앱 · 삼성페이", buildApps()))
-        root.addView(section("기타", buildOther()))
-        root.addView(section("아들 폰 화면에 넣을 코드", buildCode()))
-        root.addView(section("설정", column().apply {
-            addView(button("아들 폰 번호 · OTP 키 바꾸기") { showSetup = true; refresh() })
-            addView(button("주고받은 문자 기록 지우기") { store.clearLog(); refresh() })
-        }))
-
-        root.addView(title("주고받은 문자"))
-        logBox = TextView(this).apply { textSize = 12f; setTextIsSelectable(true) }
-        root.addView(logBox)
-
-        setContentView(ScrollView(this).apply { addView(root) })
+        ui = Ui(this)
+        nav = Navigator(this, ui)
+        setContentView(nav.root)
+        nav.setRoot(homeScreen())
         askSmsPermission()
         handleOtpLink(intent)
     }
 
-    // ---------------- 잠금: 이 폰이 열쇠이므로 열 때마다 화면 잠금 확인 ----------------
+    @Deprecated("Deprecated in Java")
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() { if (!nav.back()) super.onBackPressed() }
+
+    // ---------------- 잠금: 이 휴대폰이 자녀 폰의 열쇠이므로 열 때마다 화면 잠금 확인 ----------------
 
     override fun onStart() {
         super.onStart()
         val km = getSystemService(KeyguardManager::class.java)
-        if (!km.isDeviceSecure) {
-            notice("⚠️ 이 폰에 화면 잠금(PIN·지문)이 없습니다. 이 앱이 아들 폰의 열쇠이므로 꼭 설정하세요.")
-        } else if (!authPending && System.currentTimeMillis() - authedAt > 60_000) {
+        if (km.isDeviceSecure && !authPending && System.currentTimeMillis() - authedAt > 60_000) {
             @Suppress("DEPRECATION")
-            km.createConfirmDeviceCredentialIntent("KidGuard 부모", "아들 폰 제어를 열려면 화면 잠금을 확인하세요")
+            km.createConfirmDeviceCredentialIntent("KidGuard 보호자", "자녀 폰 관리를 열려면 화면 잠금을 확인하세요")
                 ?.let { authPending = true; startActivityForResult(it, REQ_AUTH) }
         }
     }
@@ -107,8 +86,8 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        Link.listener = { runOnUiThread { refresh() } }
-        refresh()
+        Link.listener = { runOnUiThread { Link.notice?.let { n -> Dialogs.toast(this, n); Link.notice = null }; nav.refresh() } }
+        nav.refresh()
         tick()
     }
 
@@ -123,32 +102,169 @@ class MainActivity : Activity() {
         handleOtpLink(intent)
     }
 
-    // ---------------- 처음 설정 ----------------
-
-    private fun buildSetup() = card().apply {
-        addView(title("처음 설정"))
-        addView(small("1) 아들 폰 번호를 넣으세요.\n2) 아들 폰 KidGuard의 '1. OTP 키 만들기' QR을 이 폰 카메라로 찍고 'KidGuard 부모'로 여세요. " +
-            "(또는 QR 아래 키를 아래 칸에 직접 입력)\n3) 아래 '아들 폰 화면에 넣을 코드'의 6자리를 아들 폰 '2.' 칸에 넣어 확인하세요.\n" +
-            "Google Authenticator로도 같은 QR을 찍어 두면 이 폰을 못 쓸 때 대신 쓸 수 있습니다."))
-        val number = input("아들 폰 번호").apply { inputType = InputType.TYPE_CLASS_PHONE; setText(store.kidNumber) }
-        val key = input("OTP 키 (QR 아래 영문·숫자, 띄어쓰기 상관없음)")
-        addView(number); addView(key)
-        addView(button("저장") {
-            val n = number.text.toString().trim()
-            val k = key.text.toString().trim()
-            when {
-                n.filter { it.isDigit() }.length < 10 -> notice("아들 폰 번호를 확인하세요")
-                k.isEmpty() && store.secret == null -> notice("OTP 키를 넣거나 QR을 찍어 주세요")
-                k.isNotEmpty() && (Base32.decode(k)?.size ?: 0) < 10 -> notice("OTP 키 형식이 맞지 않습니다")
-                else -> {
-                    store.kidNumber = n
-                    if (k.isNotEmpty()) { store.secret = Base32.decode(k); store.link = kidguard.core.ParentLink.State() }
-                    key.text.clear()
-                    showSetup = false
-                    notice("저장했습니다. 아래 '아들 폰 화면에 넣을 코드'로 아들 폰에서 확인하세요.")
-                }
+    /** 1초마다: 코드 화면의 숫자, 응답 대기 중이면 첫 화면의 경과 시간. */
+    private fun tick() {
+        val secret = store.secret
+        codeView?.let { v ->
+            if (secret != null) {
+                val now = System.currentTimeMillis()
+                val code = Totp.code(secret, Totp.step(now))
+                v.text = "${code.substring(0, 3)} ${code.substring(3)}"
+                codeLeftView?.text = "${Totp.STEP_SECONDS - (now / 1000) % Totp.STEP_SECONDS}초 뒤 바뀝니다"
             }
-            refresh()
+        }
+        val s = System.currentTimeMillis() / 1000
+        if (store.awaiting != null && nav.depth == 1 && s % 5 == 0L) nav.refresh()
+        handler.postDelayed({ tick() }, 1000)
+    }
+
+    // ================= 첫 화면 =================
+
+    internal fun homeScreen() = Screen("KidGuard 보호자", "자녀 폰 관리") {
+        codeView = null
+        if (!store.isConfigured) {
+            addView(ui.hero("자녀 폰과 연결해 주세요", "처음 한 번만 하면 됩니다 (약 3분)", Tone.INFO, "👋"))
+            addView(ui.card {
+                addView(ui.heading("준비물"))
+                addView(ui.body("• KidGuard가 설치된 자녀 폰\n• 이 휴대폰의 문자 권한\n• 이 휴대폰의 화면 잠금(PIN·지문)").apply { setPadding(0, ui.dp(6), 0, 0) })
+                addView(ui.button("연결 시작") { nav.push(onboardNumber()) })
+            })
+            if (!getSystemService(KeyguardManager::class.java).isDeviceSecure)
+                addView(ui.notice("이 휴대폰에 화면 잠금이 없습니다. 이 앱이 자녀 폰의 열쇠가 되므로 꼭 설정해 주세요.", Tone.DANGER, "⚠️"))
+            return@Screen
+        }
+
+        val h = childHero()
+        addView(ui.hero(h.first, h.second, h.third, h.fourth))
+        pendingOrLastReply(this, showLast = true)
+        addView(ui.button("지금 상태 확인") { send("STATUS") })
+
+        addView(ui.sectionLabel("바로 하기"))
+        addView(ui.grid(listOf(
+            ui.tile("🌐", "인터넷 열기", Tone.INFO) {
+                Dialogs.duration(this@MainActivity, "인터넷을 얼마 동안 열까요?", listOf(15, 30, 60, 120), 240) { m -> send("OPEN $m") }
+            },
+            ui.tile("🚫", "인터넷 닫기", Tone.NEUTRAL) { send("CLOSE") },
+            ui.tile("➕", "시간 더 주기", Tone.SUCCESS) {
+                Dialogs.duration(this@MainActivity, "사용 시간 규칙을 얼마 동안 풀까요?", listOf(15, 30, 60, 120), 240) { m -> send("BONUS $m") }
+            },
+            ui.tile("🔒", "지금 잠그기", Tone.WARNING) {
+                Dialogs.duration(this@MainActivity, "얼마 동안 잠글까요?", listOf(30, 60, 120, 240), 720) { m -> send("PAUSE $m") }
+            },
+            ui.tile("🔑", "잠금 풀기", Tone.SUCCESS) {
+                Dialogs.info(this@MainActivity, "잠금 풀기", "'지금 잠그기'로 잠근 것을 풉니다.\n사용 시간 규칙으로 잠긴 것은 '시간 더 주기'로 푸세요.")
+                send("PAUSE 0")
+            },
+            ui.tile("🔔", "알람 울리기", Tone.DANGER) {
+                Dialogs.confirm(this@MainActivity, "알람 울리기", "자녀 폰에서 30초 동안 큰 알람이 울립니다. 폰을 찾을 때 쓰세요.", "울리기") { send("RING") }
+            },
+        )))
+
+        val st = store.lastStatus
+        addView(ui.sectionLabel("관리"))
+        addView(ui.listCard(listOf(
+            ui.row("사용 시간 규칙", "잠금 시간, 인터넷 차단, 앱 사용 시간", store.reply("RULES")?.let { "${store.rules.size}개" }, "⏰") { nav.push(rulesScreen()) },
+            ui.row("허용 사이트", "보호 중에도 열리는 사이트", store.reply("SITES")?.let { "${store.sites.size}개" }, "🌐") { nav.push(sitesScreen()) },
+            ui.row("금융·결제 앱", "은행 앱, 삼성페이가 동작하게 하기", store.reply("EXEMPTS")?.let { "${store.exempts.size}개" }, "💳") { nav.push(appsScreen()) },
+            ui.row("보호 잠시 끄기", "모든 보호 기능 일시 해제와 다시 켜기", if (st?.suspended != null) "해제 중" else null, "⏸️",
+                if (st?.suspended != null) Tone.WARNING else Tone.INFO) { nav.push(suspendScreen()) },
+            ui.row("매일 상태 보고", "자녀 폰이 매일 보내는 상태 문자", null, "📨") { nav.push(reportScreen()) },
+            ui.row("비상 마스터키", "이 휴대폰을 쓸 수 없을 때 쓰는 1회용 코드", st?.masterLeft?.let { "${it}개 남음" }, "🗝️",
+                if ((st?.masterLeft ?: 9) <= 2) Tone.WARNING else Tone.INFO) { nav.push(masterScreen()) },
+        )))
+        addView(ui.sectionLabel("기타"))
+        addView(ui.listCard(listOf(
+            ui.row("자녀 폰 화면용 코드", "자녀 폰에서 보호자 설정을 열 때 넣는 6자리", null, "🔢") { nav.push(codeScreen()) },
+            ui.row("주고받은 문자", "보낸 명령과 자녀 폰의 답장 기록", "${store.log().size}건", "💬") { nav.push(historyScreen()) },
+            ui.row("연결 설정", "자녀 폰 번호, 연결 다시 하기", null, "🔗", Tone.NEUTRAL) { nav.push(connectionScreen()) },
+            ui.row("직접 명령 (고급)", "문자 명령을 직접 입력", null, "⌨️", Tone.NEUTRAL) { nav.push(advancedScreen()) },
+        )))
+    }
+
+    private data class Quad(val first: String, val second: String, val third: Tone, val fourth: String)
+
+    private fun childHero(): Quad {
+        val s = store.lastStatus ?: return Quad("아직 상태를 모릅니다", "'지금 상태 확인'을 눌러 주세요", Tone.NEUTRAL, "📱")
+        val ago = agoText(store.lastStatusAt)
+        val drift = s.phoneClock?.let { clock ->
+            val c = Calendar.getInstance().apply { timeInMillis = store.lastStatusAt }
+            KidStatus.clockDriftMinutes(clock, c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE))
+        }
+        val clockWarn = if (drift != null && kotlin.math.abs(drift) >= 3) " · ⚠️ 시계 ${drift}분 차이" else ""
+        return when {
+            System.currentTimeMillis() - store.lastStatusAt > 26 * 3_600_000L ->
+                Quad("하루 넘게 소식이 없습니다", "$ago 확인 · 전원, 신호, 초기화 여부를 확인하세요", Tone.DANGER, "❗")
+            s.deviceOwner == false -> Quad("보호가 꺼져 있습니다", "자녀 폰의 관리 권한이 없습니다 · $ago 확인", Tone.DANGER, "⚠️")
+            s.suspended != null -> Quad("보호 일시 해제 중", "${s.suspended} · $ago 확인$clockWarn", Tone.WARNING, "⏸️")
+            s.vpnOn == false -> Quad("사이트 필터가 꺼져 있습니다", "${s.now ?: ""} · $ago 확인$clockWarn", Tone.WARNING, "⚠️")
+            else -> Quad("보호 중", "${s.now ?: "제한 없음"}${s.usage?.let { " · 오늘 $it" } ?: ""}\n$ago 확인$clockWarn", Tone.SUCCESS, "🛡️")
+        }
+    }
+
+    /** 응답 대기 중 표시. [showLast] 면 대기 중이 아닐 때 마지막 답장 한 줄 (첫 화면용). */
+    private fun pendingOrLastReply(target: LinearLayout, showLast: Boolean = false) {
+        val waiting = store.awaiting
+        if (waiting != null) {
+            val what = ReplyParser.describeCommand(waiting)
+            val sec = (System.currentTimeMillis() - store.awaitingSince) / 1000
+            if (sec < 180) target.addView(ui.notice("자녀 폰 응답을 기다리는 중… ($what · ${sec}초)", Tone.INFO, "⏳"))
+            else target.addView(ui.notice("3분 넘게 응답이 없습니다 ($what). 자녀 폰의 전원과 신호를 확인하세요.", Tone.WARNING, "⚠️"))
+            return
+        }
+        if (!showLast) return
+        store.log().lastOrNull { !it.outgoing }?.let { e ->
+            target.addView(ui.notice("${hm(e.atMs)} 답장 · ${ReplyParser.describeReply(e.text).lineSequence().first().take(80)}", Tone.NEUTRAL, "💬"))
+        }
+    }
+
+    // ================= 연결 (처음 한 번) =================
+
+    private val steps = listOf("자녀 폰 번호", "자녀 폰과 연결", "연결 확인")
+
+    internal fun onboardNumber() = Screen("자녀 폰과 연결", autoRefresh = false) {
+        addView(ui.steps(0, steps))
+        addView(ui.notice("자녀 폰의 전화번호를 넣어 주세요. 이 번호로 명령 문자를 보내고, 이 번호에서 온 답장만 읽습니다.", Tone.INFO, "📞"))
+        val f = ui.field("자녀 폰 번호", "010-1234-5678", store.kidNumber, InputType.TYPE_CLASS_PHONE)
+        addView(f.view)
+        addView(ui.button("다음") {
+            if (f.value.count { it.isDigit() } < 10) { Dialogs.info(this@MainActivity, "번호를 확인해 주세요", "휴대폰 번호를 10자리 이상 넣어 주세요."); return@button }
+            store.kidNumber = f.value
+            nav.push(onboardKey())
+        })
+    }
+
+    internal fun onboardKey() = Screen("자녀 폰과 연결", autoRefresh = false) {
+        addView(ui.steps(1, steps))
+        if (store.secret != null) {
+            addView(ui.notice("자녀 폰과 연결할 키를 받았습니다.", Tone.SUCCESS, "✅"))
+            addView(ui.button("다음") { nav.push(onboardConfirm()) })
+            addView(ui.button("다른 키로 다시 하기", ButtonStyle.TEXT) { store.secret = null; nav.refresh(force = true) })
+            return@Screen
+        }
+        addView(ui.card {
+            addView(ui.heading("QR 코드로 연결 (권장)"))
+            addView(ui.body("1. 자녀 폰에서 KidGuard를 열고 '처음 설정'을 시작합니다.\n2. '보호자 휴대폰 연결' 단계에 QR이 나오면, 이 휴대폰의 기본 카메라로 찍습니다.\n3. 'KidGuard 보호자'로 열기를 누르고 저장합니다.").apply { setPadding(0, ui.dp(6), 0, 0) })
+        })
+        addView(ui.card {
+            addView(ui.heading("QR이 안 될 때: 키 직접 입력"))
+            val key = ui.field("자녀 폰 QR 아래의 키", "ABCD EFGH …", "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS, "띄어쓰기는 상관없습니다.")
+            addView(key.view)
+            addView(ui.button("키 저장", ButtonStyle.SECONDARY) {
+                val k = Base32.decode(key.value)
+                if (k == null || k.size < 10) Dialogs.info(this@MainActivity, "키를 확인해 주세요", "자녀 폰에 보이는 영문·숫자 키를 그대로 넣어 주세요.")
+                else { store.secret = k; store.link = ParentLink.State(); nav.push(onboardConfirm()) }
+            })
+        })
+    }
+
+    internal fun onboardConfirm() = Screen("자녀 폰과 연결", autoRefresh = false) {
+        addView(ui.steps(2, steps))
+        addView(ui.notice("자녀 폰의 '보호자 앱에 보이는 6자리 코드' 칸에 아래 숫자를 넣고 '연결 확인'을 누르세요.", Tone.INFO, "🔢"))
+        addCodeCard(this)
+        addView(ui.notice("Google Authenticator 같은 OTP 앱으로도 같은 QR을 찍어 두면, 이 휴대폰을 쓸 수 없을 때 예비로 쓸 수 있습니다.", Tone.NEUTRAL, "💡"))
+        addView(ui.button("연결 완료") {
+            nav.home()
+            Dialogs.confirm(this@MainActivity, "연결 완료", "자녀 폰 설정을 마친 뒤 상태 확인 문자를 보내 볼까요?", "보내기") { send("STATUS") }
         })
     }
 
@@ -156,244 +272,254 @@ class MainActivity : Activity() {
     private fun handleOtpLink(intent: Intent?) {
         val uri: Uri = intent?.data ?: return
         if (uri.scheme != "otpauth") return
-        val secret = uri.getQueryParameter("secret")?.let { Base32.decode(it) }?.takeIf { it.size >= 10 } ?: run {
-            notice("QR에서 OTP 키를 읽지 못했습니다"); return
-        }
-        AlertDialog.Builder(this)
-            .setTitle("OTP 키 저장")
-            .setMessage("아들 폰의 OTP 키를 이 앱에 저장할까요?" +
-                if (store.secret != null) "\n(지금 저장된 키를 바꿉니다)" else "")
-            .setPositiveButton("저장") { _, _ ->
-                store.secret = secret
-                store.link = kidguard.core.ParentLink.State()
-                notice("OTP 키를 저장했습니다." + if (store.kidNumber.isBlank()) " 아들 폰 번호도 넣어 주세요." else "")
-                showSetup = store.kidNumber.isBlank()
-                refresh()
-            }
-            .setNegativeButton("취소", null)
-            .show()
         setIntent(Intent(this, MainActivity::class.java)) // 다시 열려도 반복하지 않게
-    }
-
-    // ---------------- 상태 ----------------
-
-    private fun buildStatus() = card().apply {
-        addView(title("아들 폰 상태"))
-        statusBox = TextView(this@MainActivity).apply { textSize = 15f; setLineSpacing(6f, 1f) }
-        addView(statusBox)
-        addView(button("상태 새로고침") { send("STATUS") })
-        lastReply = TextView(this@MainActivity).apply { textSize = 13f; setPadding(0, 16, 0, 0); setTextIsSelectable(true) }
-        addView(lastReply)
-    }
-
-    private fun statusText(): String {
-        val s = store.lastStatus ?: return "아직 받은 상태가 없습니다. '상태 새로고침'을 누르세요."
-        val ago = (System.currentTimeMillis() - store.lastStatusAt) / 60_000
-        val at = SimpleDateFormat("M/d HH:mm", Locale.KOREA).format(Date(store.lastStatusAt))
-        val drift = s.phoneClock?.let { clock ->
-            val c = Calendar.getInstance().apply { timeInMillis = store.lastStatusAt }
-            KidStatus.clockDriftMinutes(clock, c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE))
-        }
-        return buildString {
-            appendLine("받은 시각: $at (${if (ago < 1) "방금" else "${ago}분 전"})")
-            s.suspended?.let { appendLine("⚠️ 보호 기능 일시 해제 중 ($it)") }
-            appendLine("지금 제한: ${s.now ?: "-"}")
-            if (s.openMinutes > 0) appendLine("인터넷 전체 허용: ${s.openMinutes}분 남음")
-            s.usage?.let { appendLine("오늘 사용량: $it") }
-            appendLine("VPN 필터: ${when (s.vpnOn) { true -> "켜짐"; false -> "⚠️ 꺼짐"; null -> "-" }}" +
-                "   관리 권한: ${when (s.deviceOwner) { true -> "정상"; false -> "⚠️ 없음"; null -> "-" }}")
-            appendLine("남은 마스터키: ${s.masterLeft ?: "-"}개")
-            append("시계 차이: ${drift?.let { if (kotlin.math.abs(it) >= 3) "⚠️ ${it}분 (코드가 안 맞을 수 있음)" else "${it}분" } ?: "-"}")
-            if (ago > 26 * 60) append("\n⚠️ 하루 넘게 상태를 받지 못했습니다 (초기화·전원 꺼짐·번호 차단 확인)")
+        val secret = uri.getQueryParameter("secret")?.let { Base32.decode(it) }?.takeIf { it.size >= 10 }
+            ?: return Dialogs.info(this, "QR을 읽지 못했습니다", "자녀 폰 KidGuard의 QR인지 확인해 주세요.")
+        Dialogs.confirm(this, "자녀 폰과 연결",
+            "자녀 폰의 연결 키를 저장할까요?" + if (store.secret != null) "\n지금 연결된 키는 바뀝니다." else "", "저장") {
+            store.secret = secret
+            store.link = ParentLink.State()
+            if (store.kidNumber.isBlank()) { nav.setRoot(homeScreen()); nav.push(onboardNumber()) }
+            else { nav.setRoot(homeScreen()); nav.push(onboardConfirm()) }
         }
     }
 
-    // ---------------- 빠른 제어 ----------------
+    // ================= 사용 시간 규칙 =================
 
-    private fun buildQuick() = card().apply {
-        addView(title("빠른 제어"))
-        minutes = input("시간(분)").apply { inputType = InputType.TYPE_CLASS_NUMBER; setText("30") }
-        addView(row(TextView(this@MainActivity).apply { text = "시간(분):  "; textSize = 15f }, minutes))
-        addView(row(
-            button("인터넷 열기") { mins(240)?.let { send("OPEN $it") } },
-            button("인터넷 닫기") { send("CLOSE") },
-        ))
-        addView(row(
-            button("시간 더 주기") { mins(240)?.let { send("BONUS $it") } },
-            button("추가 시간 취소") { send("BONUS 0") },
-        ))
-        addView(row(
-            button("지금 잠그기") { mins(720)?.let { send("PAUSE $it") } },
-            button("잠금 풀기") { send("PAUSE 0") },
-        ))
-        addView(row(
-            button("알람 울리기") { send("RING") },
-            button("관리 모드 닫기") { send("END") },
-        ))
-        addView(small("'시간 더 주기'는 시간 규칙으로 잠긴 것도 풀어 줍니다. '잠금 풀기'는 '지금 잠그기'만 취소합니다."))
-
-        addView(title("보호 기능 일시 해제"))
-        addView(small("VPN 필터, 시간제한, 설정 제한을 잠시 모두 끕니다. 관리 권한은 남아 있어 '다시 켜기'로 언제든 되돌립니다."))
-        addView(row(
-            button("시간만큼 일시 해제") {
-                minutes.text.toString().toIntOrNull()?.takeIf { it in 1..1440 }?.let { send("SUSPEND $it") }
-                    ?: notice("시간은 1~1440분으로 넣어 주세요")
-            },
-            button("다시 켜기") { send("RESUME") },
-        ))
-        addView(button("다시 켤 때까지 일시 해제") {
-            confirm("다시 켤 때까지 아들 폰의 보호 기능을 모두 끕니다. '다시 켜기'를 눌러야 다시 켜집니다. 보낼까요?") { send("SUSPEND ALL") }
-        })
+    internal fun rulesScreen() = Screen("사용 시간 규칙", "잠금 시간, 인터넷 차단, 앱 사용 시간") {
+        val saved = store.reply("RULES")
+        if (saved == null) {
+            addView(ui.notice("규칙은 자녀 폰에 저장됩니다. 먼저 자녀 폰에서 목록을 받아 오세요.", Tone.INFO, "ℹ️"))
+        } else {
+            addView(ui.caption("${agoText(saved.atMs)} 받은 목록 · 규칙을 누르면 지울 수 있습니다").apply { setPadding(ui.dp(4), ui.dp(12), 0, 0) })
+            addView(ui.ruleList(store.rules, store::appLabel) { n, desc ->
+                if (System.currentTimeMillis() - saved.atMs > 5 * 60_000L) {
+                    Dialogs.info(this@MainActivity, "목록을 먼저 새로 받아 주세요", "받은 지 5분이 지나 번호가 달라졌을 수 있습니다. '목록 새로 받기'를 누른 뒤 다시 지워 주세요.")
+                } else Dialogs.confirm(this@MainActivity, "규칙 지우기", "'$desc' 규칙을 지울까요?", "지우기") { send("RULE DEL $n") }
+            })
+        }
+        pendingOrLastReply(this)
+        addView(ui.button("규칙 추가") { nav.push(ruleEditorScreen()) })
+        addView(ui.button("목록 새로 받기", ButtonStyle.SECONDARY) { send("RULES") })
     }
 
-    private fun mins(max: Int): Int? = minutes.text.toString().toIntOrNull()?.takeIf { it in 1..max }
-        ?: run { notice("시간은 1~${max}분으로 넣어 주세요"); null }
-
-    // ---------------- 섹션들 ----------------
-
-    private fun buildRules() = column().apply {
-        addView(button("규칙 목록 보기") { send("RULES") })
-        val rule = input("규칙 한 줄 (아래 예시를 누르면 채워짐)")
-        addView(rule)
-        listOf(
-            "평일 밤 잠금" to "DEVICE 월-금 22:00-07:00",
-            "주말 밤 잠금" to "DEVICE 토,일 23:30-08:00",
-            "새벽 인터넷 차단" to "INTERNET 매일 00:00-06:00",
-            "앱 시간대 정지" to "APPS com.google.android.youtube 월-금 08:00-16:00",
-            "앱 하루 사용량" to "LIMIT com.google.android.youtube 60",
-        ).chunked(2).forEach { pair ->
-            addView(row(*pair.map { (label, text) -> smallButton(label) { rule.setText(text) } }.toTypedArray()))
-        }
-        addView(button("규칙 추가") {
-            val line = rule.text.toString().trim()
-            val ok = runCatching { TimeRuleParser.parse(line).size == 1 }
-            ok.exceptionOrNull()?.let { notice("규칙 형식 오류: ${it.message}"); return@button }
-            if (ok.getOrNull() != true) { notice("규칙을 한 줄 넣어 주세요"); return@button }
+    internal fun ruleEditorScreen() = Screen("규칙 추가", autoRefresh = false) {
+        if (store.apps.isEmpty()) addView(ui.notice("앱 규칙을 만들려면 자녀 폰의 앱 목록이 필요합니다. 앱 고르기를 누르면 받아 옵니다.", Tone.NEUTRAL, "📱"))
+        RuleEditor(ui, apps = { store.apps.sortedBy { it.first } }, onLoadApps = { send("APPLIST") }) { line, desc ->
             send("RULE ADD $line")
-        })
-        val num = input("지울 규칙 번호 (목록 보기의 번호)").apply { inputType = InputType.TYPE_CLASS_NUMBER }
-        addView(num)
-        addView(button("규칙 지우기") {
-            num.text.toString().toIntOrNull()?.takeIf { it >= 1 }?.let { send("RULE DEL $it") } ?: notice("번호를 넣어 주세요")
-        })
-        addView(small("요일: 월~일, 매일, 월-금, 토,일 · 시간: 22:00-07:00 (자정을 넘으면 시작한 날 기준)"))
+            nav.back()
+            Dialogs.info(this@MainActivity, "규칙을 보냈습니다", "$desc\n\n자녀 폰이 답장하면 목록이 바뀝니다.")
+        }.attach(this)
     }
 
-    private fun buildSites() = column().apply {
-        val domain = input("사이트 주소 (예: ebs.co.kr)").apply { inputType = InputType.TYPE_TEXT_VARIATION_URI }
-        addView(domain)
-        fun d(): String? = Domains.normalize(domain.text.toString().removePrefix("https://").removePrefix("http://").substringBefore('/'))
-            ?: run { notice("사이트 주소 형식을 확인하세요"); null }
-        addView(row(
-            button("허용") { d()?.let { send("ALLOW $it") } },
-            button("허용 취소") { d()?.let { send("DENY $it") } },
-        ))
-        addView(row(
-            button("허용 목록") { send("SITES") },
-            button("최근 차단된 사이트") { send("BLOCKED") },
-        ))
-        addView(small("허용한 사이트는 그 하위 주소(www., m. 등)도 함께 열립니다."))
+    // ================= 허용 사이트 =================
+
+    internal fun sitesScreen() = Screen("허용 사이트", "보호 중에도 열리는 사이트") {
+        addView(ui.notice("보호 중에는 허용한 사이트만 열립니다. www., m. 같은 하위 주소도 함께 열립니다.", Tone.NEUTRAL, "ℹ️"))
+        val saved = store.reply("SITES")
+        if (saved == null) addView(ui.notice("아직 목록을 받지 않았습니다. '목록 새로 받기'를 눌러 주세요.", Tone.INFO))
+        else {
+            addView(ui.sectionLabel("허용한 사이트 ${store.sites.size}개 · ${agoText(saved.atMs)} 받음"))
+            if (store.sites.isNotEmpty()) addView(ui.listCard(store.sites.map { site ->
+                ui.row(site, null, "빼기", "🌐", Tone.INFO, Tone.DANGER.fg) {
+                    Dialogs.confirm(this@MainActivity, "허용 취소", "$site 를 허용 목록에서 뺄까요?", "빼기") { send("DENY $site") }
+                }
+            }))
+        }
+        pendingOrLastReply(this)
+        addView(ui.button("사이트 추가") { askAllow("") })
+        addView(ui.button("목록 새로 받기", ButtonStyle.SECONDARY) { send("SITES") })
+
+        addView(ui.sectionLabel("최근 막힌 사이트"))
+        val blocked = store.reply("BLOCKED")?.let { ReplyParser.blocked(it.body) }
+        if (blocked.isNullOrEmpty()) addView(ui.caption("앱이 안 될 때, 어떤 주소가 막혔는지 받아 볼 수 있습니다.").apply { setPadding(ui.dp(4), 0, 0, 0) })
+        else addView(ui.listCard(blocked.take(10).map { (name, count) ->
+            ui.row(name, "${count}번 막힘", "허용", "⛔", Tone.NEUTRAL, Palette.PRIMARY) { askAllow(name) }
+        }))
+        addView(ui.button("막힌 사이트 받아 오기", ButtonStyle.SECONDARY) { send("BLOCKED") })
     }
 
-    private fun buildApps() = column().apply {
-        addView(small("필터에서 뺀 앱은 사이트 필터 없이 인터넷을 씁니다. 시간제한은 그대로 적용됩니다."))
-        addView(row(
-            button("설치된 앱 목록") { send("APPLIST") },
-            button("필터 제외 목록") { send("EXEMPTS") },
-        ))
-        val pkg = input("앱 패키지 이름 (설치된 앱 목록의 '=' 뒤)")
-        addView(pkg)
-        fun p(): String? = pkg.text.toString().trim().takeIf { Packages.isValid(it) } ?: run { notice("패키지 이름 형식이 아닙니다"); null }
-        addView(row(
-            button("필터에서 빼기") { p()?.let { send("EXEMPT ADD $it") } },
-            button("다시 필터") { p()?.let { send("EXEMPT DEL $it") } },
-        ))
-        addView(button("계정 추가 10분 허용 (삼성 계정 등록)") { send("ACCOUNTS 10") })
-        addView(small("삼성페이 처음 설정('삼성페이 준비' 버튼)은 아들 폰의 부모 설정 화면에서 합니다."))
+    private fun askAllow(initial: String) {
+        Dialogs.input(this, "사이트 허용", "주소만 넣으세요 (예: ebs.co.kr)", "ebs.co.kr", initial, InputType.TYPE_TEXT_VARIATION_URI, "허용") { v ->
+            val d = Domains.normalize(v.removePrefix("https://").removePrefix("http://").substringBefore('/'))
+            if (d == null) Dialogs.info(this, "주소를 확인해 주세요", "ebs.co.kr 처럼 사이트 주소만 넣어 주세요.") else send("ALLOW $d")
+        }
     }
 
-    private fun buildOther() = column().apply {
-        val report = input("매일 보고 시각 (예: 21:00)").apply { inputType = InputType.TYPE_CLASS_DATETIME or InputType.TYPE_DATETIME_VARIATION_TIME }
-        addView(report)
-        addView(row(
-            button("보고 시각 저장") {
-                val t = report.text.toString().trim()
-                if (Regex("^\\d{1,2}:\\d{2}$").matches(t)) send("REPORT $t") else notice("HH:MM 형식으로 넣어 주세요")
-            },
-            button("보고 끄기") { send("REPORT OFF") },
-        ))
-        addView(button("새 마스터키를 이메일로 받기") {
-            confirm("새 마스터키를 만들어 이메일로 받을까요?\n메일이 성공하면 이전 마스터키는 모두 무효가 됩니다.\n(아들 폰에 Wi-Fi나 데이터 연결이 필요)") {
-                send("MASTER NEW")
+    // ================= 금융·결제 앱 =================
+
+    internal fun appsScreen() = Screen("금융·결제 앱", "은행 앱, 삼성페이가 동작하게 하기") {
+        addView(ui.notice("은행·결제 앱은 사이트 필터 때문에 연결이 안 될 수 있습니다. 고른 앱은 필터 없이 인터넷을 씁니다. 사용 시간 규칙은 그대로 적용됩니다.", Tone.NEUTRAL, "ℹ️"))
+        val saved = store.reply("EXEMPTS")
+        if (saved == null) addView(ui.notice("아직 목록을 받지 않았습니다. '목록 새로 받기'를 눌러 주세요.", Tone.INFO))
+        else {
+            addView(ui.sectionLabel("필터 없이 쓰는 앱 ${store.exempts.size}개 · ${agoText(saved.atMs)} 받음"))
+            if (store.exempts.isNotEmpty()) addView(ui.listCard(store.exempts.map { (label, pkg) ->
+                ui.row(label, pkg, "빼기", "💳", Tone.INFO, Tone.DANGER.fg) {
+                    Dialogs.confirm(this@MainActivity, "다시 필터 적용", "$label 에 사이트 필터를 다시 적용할까요?", "적용") { send("EXEMPT DEL $pkg") }
+                }
+            }))
+        }
+        pendingOrLastReply(this)
+        addView(ui.button("앱 고르기") {
+            val apps = store.apps.sortedBy { it.first }
+            if (apps.isEmpty()) {
+                Dialogs.confirm(this@MainActivity, "앱 목록이 없습니다", "자녀 폰에서 설치된 앱 목록을 받아 올까요? 답장이 오면 다시 눌러 주세요.", "받아 오기") { send("APPLIST") }
+                return@button
+            }
+            val current = store.exempts.map { it.second }.toSet()
+            Dialogs.multiPick(this@MainActivity, "필터 없이 쓸 앱", apps, current) { chosen ->
+                (chosen - current).forEach { send("EXEMPT ADD $it") }
+                (current - chosen).forEach { send("EXEMPT DEL $it") }
+                if (chosen != current) send("EXEMPTS")
             }
         })
-        addView(button("남은 마스터키 모두 없애기") {
-            confirm("남은 마스터키를 모두 없앨까요? 새로 만들려면 아들 폰 앞에서 하거나 '새 마스터키를 이메일로 받기'를 쓰세요.") { send("MASTER OFF") }
+        addView(ui.buttons(
+            ui.button("목록 새로 받기", ButtonStyle.SECONDARY) { send("EXEMPTS") },
+            ui.button("앱 목록 받기", ButtonStyle.SECONDARY) { send("APPLIST") },
+        ))
+        addView(ui.sectionLabel("삼성페이"))
+        addView(ui.card {
+            addView(ui.body("삼성페이 처음 준비(관련 앱 추가, 삼성 계정 로그인)는 자녀 폰의 보호자 설정 → 금융·결제 앱에서 합니다. 멀리서 삼성 계정 로그인만 허용하려면 아래를 누르세요."))
+            addView(ui.button("계정 추가 10분 허용", ButtonStyle.SECONDARY) { send("ACCOUNTS 10") })
         })
-        addView(button("화면 잠금 (아들 폰 화면 끄기)") { send("LOCK") })
-        addView(button("명령 도움말") { send("HELP") })
-        val raw = input("직접 명령 (KG 뒤 부분, 예: OPEN 10)")
-        addView(raw)
-        addView(button("직접 보내기") {
-            val c = raw.text.toString().trim().removePrefix("KG ").removePrefix("kg ")
+    }
+
+    // ================= 보호 잠시 끄기 =================
+
+    internal fun suspendScreen() = Screen("보호 잠시 끄기") {
+        val st = store.lastStatus
+        if (st?.suspended != null) addView(ui.hero("보호 일시 해제 중", st.suspended, Tone.WARNING, "⏸️"))
+        addView(ui.notice("잠시 끄면 자녀 폰의 사이트 필터, 사용 시간 규칙, 설정 제한이 꺼집니다. 관리 권한과 앱 삭제·초기화 차단, 문자 명령은 그대로 유지되어 언제든 다시 켤 수 있습니다.", Tone.NEUTRAL, "ℹ️"))
+        pendingOrLastReply(this)
+        addView(ui.button("잠시 끄기") {
+            Dialogs.duration(this@MainActivity, "얼마 동안 끌까요?", listOf(30, 60, 120, 240), 1440, "다시 켤 때까지") { m ->
+                if (m == null) Dialogs.confirm(this@MainActivity, "다시 켤 때까지 끕니다", "'다시 켜기'를 누를 때까지 자녀 폰의 보호 기능이 꺼집니다.", "끄기") { send("SUSPEND ALL") }
+                else send("SUSPEND $m")
+            }
+        })
+        addView(ui.button("다시 켜기", ButtonStyle.SECONDARY) { send("RESUME") })
+    }
+
+    // ================= 매일 상태 보고 =================
+
+    internal fun reportScreen() = Screen("매일 상태 보고") {
+        addView(ui.notice("자녀 폰이 정한 시각에 이 휴대폰으로 상태 문자를 보냅니다. 보고가 오지 않으면 전원이 꺼졌거나 초기화됐을 수 있습니다.", Tone.NEUTRAL, "ℹ️"))
+        pendingOrLastReply(this)
+        addView(ui.listCard(listOf(
+            ui.row("보낼 시각 정하기", "매일 이 시각에 상태 문자를 받습니다", "선택", "🕘", Tone.INFO, Palette.PRIMARY) {
+                Dialogs.time(this@MainActivity, 21 * 60) { m -> send("REPORT ${RuleText.clock(m)}") }
+            },
+            ui.row("매일 보고 끄기", null, null, "🔕", Tone.NEUTRAL) { send("REPORT OFF") },
+            ui.row("지금 상태 받기", null, null, "📨") { send("STATUS") },
+        )))
+    }
+
+    // ================= 비상 마스터키 =================
+
+    internal fun masterScreen() = Screen("비상 마스터키", "이 휴대폰을 쓸 수 없을 때 쓰는 1회용 코드") {
+        addView(ui.card {
+            addView(ui.heading("쓰는 법"))
+            addView(ui.body("• 빌린 휴대폰에서 자녀 폰으로 'KG 비상코드' 문자 → 15분 동안 문자로 관리\n• 자녀에게 코드 하나를 불러 주고 자녀 폰 화면(잠금 화면 포함)에 넣게 하기 → 정한 시간 동안만 해제\n각 코드는 한 번만 쓸 수 있고, 쓰면 이 휴대폰으로 알림이 옵니다.").apply { setPadding(0, ui.dp(6), 0, 0) })
+        })
+        store.lastStatus?.masterLeft?.let { addView(ui.notice("남은 코드 ${it}개 (마지막 상태 기준)", if (it <= 2) Tone.WARNING else Tone.NEUTRAL, "🗝️")) }
+        pendingOrLastReply(this)
+        addView(ui.button("새 코드를 이메일로 받기") {
+            Dialogs.confirm(this@MainActivity, "새 비상 코드", "새 코드 8개를 만들어 자녀 폰에 설정된 이메일로 받습니다. 메일이 성공하면 이전 코드는 모두 무효가 됩니다.\n(자녀 폰에 Wi-Fi나 데이터 연결이 필요합니다)", "받기") { send("MASTER NEW") }
+        })
+        addView(ui.button("남은 코드 모두 없애기", ButtonStyle.DANGER) {
+            Dialogs.confirm(this@MainActivity, "모두 없애기", "적어 둔 코드를 잃어버렸을 때 씁니다. 새 코드는 '이메일로 받기'나 자녀 폰에서 만들 수 있습니다.", "없애기") { send("MASTER OFF") }
+        })
+    }
+
+    // ================= 자녀 폰 화면용 코드 =================
+
+    private fun addCodeCard(target: LinearLayout) {
+        target.addView(ui.card {
+            gravity = Gravity.CENTER_HORIZONTAL
+            val code = ui.bigCode("------")
+            val left = ui.caption("").apply { gravity = Gravity.CENTER }
+            addView(code); addView(left)
+            codeView = code; codeLeftView = left
+        })
+        tickOnce()
+    }
+
+    private fun tickOnce() { handler.removeCallbacksAndMessages(null); tick() }
+
+    internal fun codeScreen() = Screen("자녀 폰 화면용 코드", autoRefresh = false) {
+        addView(ui.notice("자녀 폰에서 '보호자 설정'을 열 때 이 숫자를 넣습니다. 30초마다 바뀌고, 한 번 쓴 숫자는 다시 쓸 수 없습니다.", Tone.NEUTRAL, "ℹ️"))
+        addCodeCard(this)
+        addView(ui.caption("자녀가 보는 앞에서 넣어도 괜찮습니다. 곧 쓸 수 없는 숫자가 됩니다.").apply { gravity = Gravity.CENTER; setPadding(0, ui.dp(12), 0, 0) })
+    }
+
+    // ================= 주고받은 문자 =================
+
+    internal fun historyScreen() = Screen("주고받은 문자") {
+        val log = store.log().reversed()
+        if (log.isEmpty()) { addView(ui.notice("아직 없습니다.", Tone.NEUTRAL)); return@Screen }
+        val fmt = SimpleDateFormat("M/d HH:mm", Locale.KOREA)
+        log.take(50).forEach { e ->
+            addView(ui.card(12) {
+                addView(ui.caption((if (e.outgoing) "↗ 보냄 · " else "↙ 자녀 폰 답장 · ") + fmt.format(Date(e.atMs)),
+                    if (e.outgoing) Palette.PRIMARY else Tone.SUCCESS.fg))
+                val friendly = if (e.outgoing) ReplyParser.describeCommand(e.text.removeSuffix("  (자동 재전송)")) +
+                    (if (e.text.endsWith("(자동 재전송)")) " (자동 재전송)" else "") else ReplyParser.describeReply(e.text)
+                addView(ui.text(friendly, 15f).apply { setTextIsSelectable(true); setPadding(0, ui.dp(4), 0, 0) })
+            })
+        }
+        addView(ui.button("기록 지우기", ButtonStyle.TEXT) {
+            Dialogs.confirm(this@MainActivity, "기록 지우기", "이 휴대폰의 기록만 지웁니다. 문자 앱의 문자는 그대로입니다.", "지우기") { store.clearLog(); nav.refresh() }
+        })
+    }
+
+    // ================= 연결 설정 =================
+
+    internal fun connectionScreen() = Screen("연결 설정") {
+        addView(ui.listCard(listOf(
+            ui.row("자녀 폰 번호", store.kidNumber, "바꾸기", "📞", Tone.INFO, Palette.PRIMARY) {
+                Dialogs.input(this@MainActivity, "자녀 폰 번호", null, "010-1234-5678", store.kidNumber, InputType.TYPE_CLASS_PHONE, "저장") { v ->
+                    if (v.count { it.isDigit() } < 10) Dialogs.toast(this@MainActivity, "번호를 확인해 주세요")
+                    else { store.kidNumber = v; nav.refresh() }
+                }
+            },
+            ui.row("연결 다시 하기", "자녀 폰에서 '보호자 앱 다시 연결'을 했을 때", null, "🔁") {
+                Dialogs.confirm(this@MainActivity, "연결 다시 하기", "지금 연결을 지우고 새 QR(또는 키)로 다시 연결합니다.", "다시 연결") {
+                    store.secret = null; store.link = ParentLink.State(); nav.push(onboardKey())
+                }
+            },
+        )))
+        addView(ui.notice("이 앱은 자녀 폰의 열쇠입니다. 이 휴대폰의 화면 잠금을 꼭 켜 두세요. 휴대폰을 잃어버리면 자녀 폰에서 '보호자 앱 다시 연결'을 하세요.", Tone.NEUTRAL, "🔐"))
+    }
+
+    // ================= 직접 명령 =================
+
+    internal fun advancedScreen() = Screen("직접 명령 (고급)", autoRefresh = false) {
+        addView(ui.notice("문자 명령을 직접 보냅니다. 'KG'와 코드는 앱이 붙입니다. 예: OPEN 10, RULES, HELP", Tone.NEUTRAL, "⌨️"))
+        val f = ui.field("명령", "HELP")
+        addView(f.view)
+        addView(ui.button("보내기") {
+            val c = f.value.removePrefix("KG ").removePrefix("kg ")
             if (c.isEmpty()) return@button
             if (c.uppercase().startsWith("RELEASE")) {
-                confirm("RELEASE 는 아들 폰의 모든 제한과 관리 권한을 해제합니다 (검증용). 보낼까요?") { send(c) }
+                Dialogs.confirm(this@MainActivity, "완전 해제", "자녀 폰의 모든 제한과 관리 권한을 지웁니다 (시험용). 자녀 폰에서 다시 등록해야 합니다.", "보내기") { send(c) }
             } else send(c)
         })
+        addView(ui.button("명령 목록 받기 (HELP)", ButtonStyle.SECONDARY) { send("HELP") })
+        addView(ui.button("자녀 폰 화면 끄기 (LOCK)", ButtonStyle.SECONDARY) { send("LOCK") })
     }
 
-    private fun buildCode() = column().apply {
-        addView(small("아들 폰 화면에서 부모 설정을 열거나 처음 설정을 확인할 때 넣는 6자리입니다. 30초마다 바뀌고, 한 번 쓰면 다시 쓸 수 없습니다."))
-        codeBox = TextView(this@MainActivity).apply {
-            textSize = 34f; setTypeface(Typeface.MONOSPACE, Typeface.BOLD); gravity = Gravity.CENTER; setPadding(0, 16, 0, 16)
-        }
-        addView(codeBox)
-    }
-
-    // ---------------- 보내기와 화면 갱신 ----------------
+    // ================= 보내기 =================
 
     private fun send(command: String) {
-        if (!store.isConfigured) { notice("먼저 처음 설정을 마쳐 주세요"); showSetup = true; refresh(); return }
+        if (!store.isConfigured) { Dialogs.info(this, "먼저 연결해 주세요", "첫 화면의 '연결 시작'으로 자녀 폰과 연결해 주세요."); return }
         if (checkSelfPermission(Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
-            askSmsPermission(); notice("문자 권한을 허용한 뒤 다시 눌러 주세요"); return
+            askSmsPermission(); Dialogs.info(this, "문자 권한이 필요합니다", "문자 권한을 허용한 뒤 다시 눌러 주세요."); return
         }
-        notice(Link.send(this, command))
-        refresh()
+        val result = Link.send(this, command)
+        Dialogs.toast(this, if (result.startsWith("보냄")) "자녀 폰으로 보냈습니다. 답장을 기다립니다." else result)
+        nav.refresh()
     }
-
-    private fun refresh() {
-        Link.notice?.let { notice(it); Link.notice = null }
-        setup.visibility = if (!store.isConfigured || showSetup) View.VISIBLE else View.GONE
-        statusBox.text = statusText()
-        val session = store.link.sessionOpen(System.currentTimeMillis())
-        val replies = store.log().filter { !it.outgoing }
-        lastReply.text = buildString {
-            append("관리 모드: ${if (session) "열림 (명령은 코드 없이 바로 전송)" else "닫힘 (다음 명령에 코드를 붙여 전송)"}")
-            replies.lastOrNull()?.let { append("\n\n마지막 답장 (${hm(it.atMs)}):\n${clean(it.text)}") }
-        }
-        val fmt = SimpleDateFormat("M/d HH:mm", Locale.KOREA)
-        logBox.text = store.log().takeLast(30).reversed().joinToString("\n\n") { e ->
-            (if (e.outgoing) "→ " else "← ") + fmt.format(Date(e.atMs)) + "\n" + clean(e.text)
-        }.ifEmpty { "아직 없음" }
-    }
-
-    /** 30초 OTP 코드와 남은 시간 표시. */
-    private fun tick() {
-        val secret = store.secret
-        if (::codeBox.isInitialized) {
-            codeBox.text = if (secret == null) "------" else {
-                val now = System.currentTimeMillis()
-                val left = Totp.STEP_SECONDS - (now / 1000) % Totp.STEP_SECONDS
-                val code = Totp.code(secret, Totp.step(now))
-                "${code.substring(0, 3)} ${code.substring(3)}  (${left}초)"
-            }
-        }
-        handler.postDelayed({ tick() }, 1000)
-    }
-
-    private fun clean(t: String) = t.replace("[KidGuard] ", "").replace("[KidGuard]", "")
-    private fun hm(ms: Long) = SimpleDateFormat("HH:mm", Locale.KOREA).format(Date(ms))
 
     private fun askSmsPermission() {
         val need = listOf(Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS)
@@ -401,50 +527,17 @@ class MainActivity : Activity() {
         if (need.isNotEmpty()) requestPermissions(need.toTypedArray(), REQ_SMS)
     }
 
-    private fun confirm(message: String, onYes: () -> Unit) {
-        AlertDialog.Builder(this).setMessage(message)
-            .setPositiveButton("보내기") { _, _ -> onYes() }
-            .setNegativeButton("취소", null).show()
-    }
-
-    private fun notice(text: String) { notice.text = text; notice.visibility = View.VISIBLE }
-
-    // ---------------- 작은 화면 도우미 ----------------
-
-    private fun card() = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(32, 24, 32, 24)
-        background = GradientDrawable().apply { cornerRadius = 24f; setColor(Color.rgb(243, 246, 250)) }
-        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = 28 }
-    }
-
-    private fun column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-
-    /** 제목을 누르면 펼치고 접히는 섹션. */
-    private fun section(name: String, content: View) = card().apply {
-        content.visibility = View.GONE
-        val header = TextView(this@MainActivity).apply {
-            text = "▸ $name"; textSize = 17f; setTypeface(null, Typeface.BOLD); setPadding(0, 8, 0, 8)
+    private fun agoText(ms: Long): String {
+        val m = (System.currentTimeMillis() - ms) / 60_000
+        return when {
+            m < 1 -> "방금"
+            m < 60 -> "${m}분 전"
+            m < 24 * 60 -> "${m / 60}시간 전"
+            else -> "${m / (24 * 60)}일 전"
         }
-        header.setOnClickListener {
-            val open = content.visibility != View.VISIBLE
-            content.visibility = if (open) View.VISIBLE else View.GONE
-            header.text = (if (open) "▾ " else "▸ ") + name
-        }
-        addView(header); addView(content)
     }
 
-    private fun title(t: String) = TextView(this).apply { text = t; textSize = 17f; setTypeface(null, Typeface.BOLD); setPadding(0, 8, 0, 8) }
-    private fun small(t: String) = TextView(this).apply { text = t; textSize = 12f; setTextColor(Color.DKGRAY); setPadding(0, 8, 0, 8) }
-    private fun input(hint: String) = EditText(this).apply { this.hint = hint; textSize = 15f }
-    private fun button(label: String, onClick: () -> Unit) = Button(this).apply { text = label; isAllCaps = false; setOnClickListener { onClick() } }
-    private fun smallButton(label: String, onClick: () -> Unit) = button(label, onClick).apply { textSize = 12f }
-
-    private fun row(vararg views: View) = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        views.forEach { v -> addView(v, LinearLayout.LayoutParams(0, -2, 1f)) }
-    }
+    private fun hm(ms: Long) = SimpleDateFormat("HH:mm", Locale.KOREA).format(Date(ms))
 
     companion object {
         private const val REQ_AUTH = 1

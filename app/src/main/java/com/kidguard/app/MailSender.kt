@@ -30,7 +30,7 @@ object MailSender {
 
     fun send(context: Context, mail: SmtpClient.Mail): Result<Unit> = runCatching {
         val s = Store.get(context)
-        check(isConfigured(context)) { "이메일 설정이 없습니다 (부모 설정에서 입력)" }
+        check(isConfigured(context)) { "이메일 설정이 없습니다 (보호자 설정 → 비상 마스터키 → 이메일 설정)" }
         SmtpClient { tlsSocket(s.smtpHost, s.smtpPort) }.send(s.smtpUser, s.smtpPassword, mail)
     }
 

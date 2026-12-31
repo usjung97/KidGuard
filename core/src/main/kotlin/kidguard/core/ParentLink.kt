@@ -60,13 +60,13 @@ object ParentLink {
                         ?: plan(secret, nowMs + Totp.STEP_SECONDS * 1000, closed, cmd, forceCode = true)
                     if (again != null) {
                         return ReplyEffect(again.state.copy(retried = true), again.copy(state = again.state.copy(retried = true)),
-                            "아들 폰이 코드를 받지 않아 새 코드로 다시 보냈습니다")
+                            "자녀 폰이 코드를 받지 않아 새 코드로 다시 보냈습니다")
                     }
                 }
                 ReplyEffect(closed, note = if (text.contains("코드가 맞지 않습니다"))
                     "코드가 계속 맞지 않으면 두 폰의 시계를 확인하세요 (상태의 '시계 차이')" else null)
             }
-            text.contains("여러 번 틀려") -> ReplyEffect(state.copy(sessionUntilMs = 0), note = "코드를 여러 번 틀려 아들 폰이 잠시 코드를 받지 않습니다")
+            text.contains("여러 번 틀려") -> ReplyEffect(state.copy(sessionUntilMs = 0), note = "코드를 여러 번 틀려 자녀 폰이 잠시 코드를 받지 않습니다")
             else -> ReplyEffect(state)
         }
     }

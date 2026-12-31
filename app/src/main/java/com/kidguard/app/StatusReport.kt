@@ -42,7 +42,7 @@ object StatusReport {
         if (limits.isNotEmpty()) {
             val usage = UsageReader.todayMinutes(context)
             parts += if (usage == null) "사용량: 권한없음" else "사용량: " + limits.joinToString(" ") { l ->
-                "${l.packages.joinToString("+") { it.substringAfterLast('.') }} ${l.packages.sumOf { usage[it] ?: 0 }}/${l.minutesPerDay}분"
+                "${l.packages.joinToString("+") { p -> Apps.label(context, p).takeIf { it != "설치 안 됨" } ?: p.substringAfterLast('.') }} ${l.packages.sumOf { usage[it] ?: 0 }}/${l.minutesPerDay}분"
             }
         }
         return "[KidGuard] " + parts.joinToString(" | ")

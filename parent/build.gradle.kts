@@ -35,6 +35,15 @@ android {
         getByName("debug") { if (keystore != null) signingConfig = signingConfigs.getByName("kidguard") }
     }
 
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            // 화면 미리보기 이미지를 docs/screenshots 에 만든다 (./gradlew :parent:testDebugUnitTest)
+            it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2/")
+            it.systemProperty("shotDir", rootProject.file("docs/screenshots").absolutePath)
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -46,5 +55,9 @@ kotlin {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.18.1")
+    testImplementation("androidx.test:core:1.6.1")
     implementation(project(":core"))
+    implementation(project(":ui"))
 }

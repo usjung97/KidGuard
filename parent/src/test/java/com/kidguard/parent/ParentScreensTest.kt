@@ -1,0 +1,83 @@
+package com.kidguard.parent
+
+import android.Manifest
+import androidx.test.core.app.ApplicationProvider
+import kidguard.core.Totp
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** 보호자 폰 화면 미리보기 이미지를 docs/screenshots 에 만든다. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "ko-rKR-w411dp-h891dp-xxhdpi")
+class ParentScreensTest {
+    private val app get() = ApplicationProvider.getApplicationContext<android.app.Application>()
+    private val store get() = ParentStore.get(app)
+
+    @Before fun permissions() {
+        shadowOf(app).grantPermissions(Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS)
+    }
+
+    private fun configure() {
+        val now = System.currentTimeMillis()
+        store.kidNumber = "010-9876-5432"
+        store.secret = Totp.newSecret()
+        store.lastStatusText = "[KidGuard] STATUS: [KidGuard] 폰시각 ${java.text.SimpleDateFormat("HH:mm").format(java.util.Date(now - 5 * 60_000))} | " +
+            "DO=예 | VPN=켜짐 | 마스터키 7개 | 지금: 제한 없음 | 사용량: youtube+talk 35/90분"
+        store.lastStatusAt = now - 5 * 60_000
+        store.saveReply("RULES", "1) DEVICE 일-목 23:00-07:00\n2) DEVICE 금,토 23:30-08:00\n3) INTERNET 매일 00:00-06:00\n" +
+            "4) APPS com.google.android.youtube 월-금 08:00-16:00\n5) LIMIT com.google.android.youtube,com.kakao.talk 90", now - 60_000)
+        store.saveReply("SITES", "ebs.co.kr, ebsi.co.kr, mathpid.com", now - 60_000)
+        store.saveReply("EXEMPTS", "KB스타뱅킹=com.kbstar.kbbank", now - 60_000)
+        store.saveReply("APPLIST", "YouTube=com.google.android.youtube\n카카오톡=com.kakao.talk\nKB스타뱅킹=com.kbstar.kbbank\n삼성 월렛=com.samsung.android.spay", now - 60_000)
+        store.saveReply("BLOCKED", "youtube.com (12)\ni.ytimg.com (4)\ngoogleads.g.doubleclick.net (2)", now - 60_000)
+        store.addLog(ParentStore.Entry(now - 70_000, true, "KG 123456 STATUS"))
+        store.addLog(ParentStore.Entry(now - 60_000, false, store.lastStatusText))
+        store.addLog(ParentStore.Entry(now - 30_000, true, "KG OPEN 30"))
+        store.addLog(ParentStore.Entry(now - 20_000, false, "[KidGuard] OPEN: OK 30분"))
+    }
+
+    private fun launch() = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+
+    @Test fun firstRun() {
+        val a = launch()
+        Shot.screen(a, "parent-01-home-first-run")
+        a.nav.push(a.onboardNumber()); Shot.screen(a, "parent-02-connect-1-number")
+        store.kidNumber = "010-9876-5432"
+        a.nav.push(a.onboardKey()); Shot.screen(a, "parent-03-connect-2-key")
+        store.secret = Totp.newSecret()
+        a.nav.push(a.onboardConfirm()); Shot.screen(a, "parent-04-connect-3-code")
+    }
+
+    @Test fun screens() {
+        configure()
+        val a = launch()
+        Shot.screen(a, "parent-10-home")
+        listOf(
+            "parent-11-rules" to { a.rulesScreen() },
+            "parent-12-rule-editor" to { a.ruleEditorScreen() },
+            "parent-13-sites" to { a.sitesScreen() },
+            "parent-14-apps" to { a.appsScreen() },
+            "parent-15-suspend" to { a.suspendScreen() },
+            "parent-16-report" to { a.reportScreen() },
+            "parent-17-master" to { a.masterScreen() },
+            "parent-18-code" to { a.codeScreen() },
+            "parent-19-history" to { a.historyScreen() },
+            "parent-20-connection" to { a.connectionScreen() },
+            "parent-21-advanced" to { a.advancedScreen() },
+        ).forEach { (name, screen) -> a.nav.push(screen()); Shot.screen(a, name); a.nav.back() }
+    }
+
+    @Test fun waitingForReply() {
+        configure()
+        store.awaiting = "RULES"
+        val a = launch()
+        Shot.screen(a, "parent-22-home-waiting")
+    }
+}

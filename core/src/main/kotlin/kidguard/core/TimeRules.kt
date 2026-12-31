@@ -144,7 +144,7 @@ object TimeLimitEngine {
         usageMinutes: Map<String, Int>? = emptyMap(),
     ): Decision {
         if (pauseUntil != null && now < pauseUntil) {
-            return Decision(true, true, emptySet(), listOf("부모가 잠금 (${hhmm(pauseUntil)}까지)"))
+            return Decision(true, true, emptySet(), listOf("보호자가 잠금 (${hhmm(pauseUntil)}까지)"))
         }
         if (bonusUntil != null && now < bonusUntil) {
             return Decision(false, false, emptySet(), listOf("추가 시간 (${hhmm(bonusUntil)}까지)"))

@@ -3,6 +3,7 @@
 // AGP는 Google Maven(dl.google.com)에서 받으므로, :core 만 빌드할 때도 그 주소에 접속할 수 있어야 한다.
 plugins {
     id("com.android.application") version "8.13.0" apply false
+    id("com.android.library") version "8.13.0" apply false
     id("org.jetbrains.kotlin.android") version "2.2.20" apply false
     id("org.jetbrains.kotlin.jvm") version "2.2.20" apply false
 }
