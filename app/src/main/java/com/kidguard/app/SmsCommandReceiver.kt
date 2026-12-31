@@ -1,0 +1,130 @@
+package com.kidguard.app
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioManager
+import android.media.RingtoneManager
+import android.os.Handler
+import android.os.Looper
+import android.provider.Telephony
+import android.util.Log
+import kidguard.core.Command
+import kidguard.core.RuleBook
+import kidguard.core.SmsAction
+import kidguard.core.SmsGate
+
+/**
+ * 부모 문자 명령을 받는다. 인터넷이 막혀 있어도 동작하는 제어 경로.
+ *
+ * 참고: Android는 다른 앱이 문자를 가로채 숨기는 것을 허용하지 않아서,
+ * 명령 문자는 아들 폰의 메시지 앱에도 그대로 보인다.
+ */
+class SmsCommandReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return
+        val parts = Telephony.Sms.Intents.getMessagesFromIntent(intent) ?: return
+        // 긴 문자는 여러 조각으로 오므로 발신번호별로 합친다.
+        // MASTER NEW 는 이메일(네트워크)을 쓰므로 백그라운드 스레드에서 처리한다.
+        val pending = goAsync()
+        Thread {
+            try {
+                parts.groupBy { it.originatingAddress.orEmpty() }.forEach { (sender, msgs) ->
+                    handle(context, sender, msgs.joinToString("") { it.messageBody.orEmpty() })
+                }
+            } finally {
+                pending.finish()
+            }
+        }.start()
+    }
+
+    private fun handle(context: Context, sender: String, body: String) {
+        val store = Store.get(context)
+        val secret = store.secret ?: return
+        val book = store.master
+        val outcome = SmsGate.handle(body, sender, System.currentTimeMillis(), secret, store.parentNumbers, store.session, book)
+        store.session = outcome.state // 실행 전에 먼저 기록해 같은 코드가 두 번 쓰이지 않게 한다
+        outcome.usedMasterIndex?.let { idx ->
+            store.master = book?.without(idx) // 쓴 마스터키는 바로 지운다
+            Emergency.notifyParents(context, "$sender 번호에서 마스터키로 문자 관리 모드를 열었습니다", except = sender)
+        }
+        when (val a = outcome.action) {
+            SmsAction.Ignore -> Unit
+            is SmsAction.Reply -> {
+                Log.i(TAG, "reply to $sender: ${a.text.lineSequence().first()}")
+                StatusReport.send(context, sender, "[KidGuard] ${a.text}")
+            }
+            is SmsAction.Run -> {
+                val result = runCatching { execute(context, a.command) }
+                    .getOrElse { "오류 ${it.javaClass.simpleName}" }
+                Log.i(TAG, "${a.command.verb} -> $result")
+                StatusReport.send(context, sender, "[KidGuard] ${a.command.verb}: $result")
+            }
+        }
+    }
+
+    private fun execute(context: Context, command: Command): String {
+        val store = Store.get(context)
+        val policy = PolicyManager(context)
+        return when (command) {
+            Command.Lock -> { policy.lockNow(); "화면 잠금" }
+            is Command.OpenInternet -> { InternetGate.open(context, command.minutes); "OK ${command.minutes}분" }
+            Command.CloseInternet -> { InternetGate.close(context); "OK" }
+            is Command.AllowDomain -> store.allowlist().let { it.add(command.domain); store.saveAllowlist(it); "OK" }
+            is Command.DenyDomain -> store.allowlist().let { it.remove(command.domain); store.saveAllowlist(it); "OK" }
+            Command.Ring -> { ring(context); "OK" }
+            Command.Status -> StatusReport.text(context)
+            Command.Sites -> store.allowlist().all.joinToString(", ").ifEmpty { "없음" }
+            Command.Rules -> RuleBook.numbered(store.rulesText)
+            is Command.RuleAdd -> {
+                store.rulesText = RuleBook.add(store.rulesText, command.rule)
+                "추가함\n" + RuleBook.numbered(store.rulesText) + "\n지금: " + TimeLimits.describe(TimeLimits.enforce(context))
+            }
+            is Command.RuleDel -> RuleBook.delete(store.rulesText, command.number)?.let {
+                store.rulesText = it
+                "지움\n" + RuleBook.numbered(it) + "\n지금: " + TimeLimits.describe(TimeLimits.enforce(context))
+            } ?: "${command.number}번 규칙이 없습니다"
+            Command.MasterNew -> MailSender.renewByEmail(context)
+            is Command.ExemptAdd -> {
+                if (!policy.isInstalled(command.pkg)) "${command.pkg} 는 설치되어 있지 않습니다. KG APPLIST 로 확인"
+                else { Apps.setExempt(context, store.exemptApps + command.pkg); "필터 제외: ${Apps.label(context, command.pkg)}" }
+            }
+            is Command.ExemptDel -> { Apps.setExempt(context, store.exemptApps - command.pkg); "필터 다시 적용: ${command.pkg}" }
+            Command.Exempts -> Apps.exemptText(context)
+            Command.AppList -> Apps.listText(context)
+            Command.Blocked -> FilterVpnService.recentBlocked().take(15)
+                .joinToString("\n") { (n, c) -> "$n ($c)" }.ifEmpty { "최근 차단 없음 (VPN이 꺼져 있거나 재시작 직후)" }
+            is Command.Accounts -> policy.openAccounts(command.minutes)
+            Command.MasterOff -> { store.master = null; "남은 마스터키를 모두 없앴습니다. 폰 화면의 부모 설정에서 새로 만드세요" }
+            is Command.Report -> {
+                store.reportMinute = command.minuteOfDay
+                StatusReport.scheduleDaily(context)
+                if (command.minuteOfDay < 0) "매일 보고 끔" else "매일 %02d:%02d 보고".format(command.minuteOfDay / 60, command.minuteOfDay % 60)
+            }
+            Command.Release -> policy.release().joinToString("; ")
+            is Command.Bonus -> {
+                store.bonusUntil = if (command.minutes == 0) 0 else System.currentTimeMillis() + command.minutes * 60_000L
+                store.pauseUntil = 0
+                TimeLimits.describe(TimeLimits.enforce(context))
+            }
+            is Command.Pause -> {
+                store.pauseUntil = if (command.minutes == 0) 0 else System.currentTimeMillis() + command.minutes * 60_000L
+                store.bonusUntil = 0
+                TimeLimits.describe(TimeLimits.enforce(context))
+            }
+        }
+    }
+
+    private fun ring(context: Context) {
+        val audio = context.getSystemService(AudioManager::class.java)
+        audio.setStreamVolume(AudioManager.STREAM_ALARM, audio.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0)
+        val ringtone = RingtoneManager.getRingtone(context, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM))
+            ?: return
+        ringtone.audioAttributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build()
+        ringtone.play()
+        Handler(Looper.getMainLooper()).postDelayed({ ringtone.stop() }, 30_000)
+    }
+
+    companion object { private const val TAG = "KidGuard" }
+}

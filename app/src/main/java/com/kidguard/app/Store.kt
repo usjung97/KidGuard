@@ -1,0 +1,270 @@
+package com.kidguard.app
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.SharedPreferences
+import kidguard.core.Base32
+import kidguard.core.DomainAllowlist
+import kidguard.core.MasterCodes
+import kidguard.core.SessionState
+import kidguard.core.SmsGate
+import kidguard.core.Totp
+
+/**
+ * 설정과 상태 저장소.
+ *
+ * 재부팅 직후 잠금 해제 전에도 문자 명령과 VPN이 동작하도록 기기 보호 저장소(device-protected
+ * storage)를 쓴다. 기술 검증용이다: 실제 제품에서는 비밀키를 Android Keystore로 감싸야 한다.
+ */
+class Store private constructor(private val prefs: SharedPreferences) {
+
+    /** OTP 비밀키 (160비트 무작위). 부모 폰의 OTP 앱과 같은 값. */
+    var secret: ByteArray?
+        get() = prefs.getString(K_SECRET, null)?.let { Base32.decode(it) }
+        set(v) = prefs.edit().putString(K_SECRET, v?.let { Base32.encode(it) }).apply()
+
+    var parentNumbers: List<String>
+        get() = prefs.getString(K_PARENTS, "")!!.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        set(v) = prefs.edit().putString(K_PARENTS, v.joinToString(",")).apply()
+
+    /** 문자 관리 모드 상태 + 이미 쓴 OTP 단계 + 실패 횟수. 재전송 방지에 쓰이므로 즉시 기록한다. */
+    var session: SessionState
+        get() = SessionState(
+            sender = prefs.getString(K_S_SENDER, null),
+            untilMs = prefs.getLong(K_S_UNTIL, 0),
+            lastUsedStep = prefs.getLong(K_S_STEP, -1),
+            failures = prefs.getInt(K_S_FAILS, 0),
+            lockoutUntilMs = prefs.getLong(K_S_LOCKOUT, 0),
+            viaMaster = prefs.getBoolean(K_S_VIA_MASTER, false),
+            masterFailures = prefs.getInt(K_M_FAILS, 0),
+            masterLockoutUntilMs = prefs.getLong(K_M_LOCKOUT, 0),
+        )
+        @SuppressLint("ApplySharedPref")
+        set(v) {
+            prefs.edit().putString(K_S_SENDER, v.sender).putLong(K_S_UNTIL, v.untilMs)
+                .putLong(K_S_STEP, v.lastUsedStep).putInt(K_S_FAILS, v.failures)
+                .putLong(K_S_LOCKOUT, v.lockoutUntilMs).putBoolean(K_S_VIA_MASTER, v.viaMaster)
+                .putInt(K_M_FAILS, v.masterFailures).putLong(K_M_LOCKOUT, v.masterLockoutUntilMs).commit()
+        }
+
+    /** 인터넷 전체 허용(OPEN)이 끝나는 시각(ms). 0 이면 닫힘. */
+    var openUntil by long(K_OPEN_UNTIL)
+    /** 시간제한을 잠시 푸는(BONUS) 끝 시각(ms). */
+    var bonusUntil by long(K_BONUS_UNTIL)
+    /** 즉시 잠금(PAUSE) 끝 시각(ms). */
+    var pauseUntil by long(K_PAUSE_UNTIL)
+
+    /** 검증 항목: Always-on VPN 락다운을 켤지. 기본은 꺼 둔다(README의 검증 2-3 참고). */
+    var lockdown: Boolean
+        get() = prefs.getBoolean(K_LOCKDOWN, false)
+        set(v) = prefs.edit().putBoolean(K_LOCKDOWN, v).apply()
+
+    var upstreamDns: String
+        get() = prefs.getString(K_UPSTREAM, "8.8.8.8")!!
+        set(v) = prefs.edit().putString(K_UPSTREAM, v).apply()
+
+    /** 시간제한 규칙 원문 (kidguard.core.TimeRuleParser 형식). */
+    var rulesText: String
+        get() = prefs.getString(K_RULES, DEFAULT_RULES)!!
+        set(v) = prefs.edit().putString(K_RULES, v).apply()
+
+    /** 매일 상태 보고 문자를 보낼 시각(0시부터 분). -1 이면 보내지 않음. */
+    var reportMinute: Int
+        get() = prefs.getInt(K_REPORT, 21 * 60)
+        set(v) = prefs.edit().putInt(K_REPORT, v).apply()
+
+    /** 시간제한 판단 결과: 인터넷 전부 차단 중인지 (VPN이 읽음). */
+    var internetBlocked: Boolean
+        get() = prefs.getBoolean(K_NET_BLOCKED, false)
+        set(v) = prefs.edit().putBoolean(K_NET_BLOCKED, v).apply()
+
+    /** 시간제한 판단 결과: 기기 전체 잠금 중인지 (잠금 화면이 읽음). */
+    var deviceLocked: Boolean
+        get() = prefs.getBoolean(K_DEVICE_LOCKED, false)
+        set(v) = prefs.edit().putBoolean(K_DEVICE_LOCKED, v).apply()
+
+    /** 이 앱이 정지시킨 앱들 (규칙이 바뀌면 풀어 주기 위해 기억). */
+    var suspendedByUs: Set<String>
+        get() = prefs.getStringSet(K_SUSPENDED, emptySet())!!.toSet()
+        set(v) = prefs.edit().putStringSet(K_SUSPENDED, v).apply()
+
+    /** 마지막 판단 요약 (상태 문자, 잠금 화면에 표시). */
+    var lastDecisionText: String
+        get() = prefs.getString(K_DECISION, "")!!
+        set(v) = prefs.edit().putString(K_DECISION, v).apply()
+
+    /** 폰 앞에서 OTP 코드로 부모 설정을 연다. 문자와 같은 "이미 쓴 코드"·실패 횟수를 공유한다. */
+    fun checkLocalCode(code: String, now: Long = System.currentTimeMillis()): CodeResult {
+        val key = secret ?: return CodeResult.WRONG
+        val s = session
+        if (now < s.lockoutUntilMs) return CodeResult.LOCKED_OUT
+        // 폰 앞에서는 문자 지연이 없으므로 앞뒤 1단계(±30초)만 허용
+        val step = Totp.verify(key, code, now, s.lastUsedStep, 1, 1)
+        session = when {
+            step != null -> s.copy(lastUsedStep = step, failures = 0)
+            s.failures + 1 >= SmsGate.MAX_FAILURES -> s.copy(failures = 0, lockoutUntilMs = now + SmsGate.LOCKOUT_MS)
+            else -> s.copy(failures = s.failures + 1)
+        }
+        return if (step != null) CodeResult.OK else CodeResult.WRONG
+    }
+
+    enum class CodeResult { OK, WRONG, LOCKED_OUT }
+
+    /**
+     * 새로 만든 OTP 키 (아직 부모 OTP 앱에 등록 확인 전). 확인되면 [secret] 을 대신한다.
+     * 확인 전까지는 이전 키가 계속 유효하므로, 중간에 자리를 비워도 아이가 키를 가로챌 수 없다.
+     */
+    var pendingSecret: ByteArray?
+        get() = prefs.getString(K_PENDING, null)?.let { Base32.decode(it) }
+        set(v) = prefs.edit().putString(K_PENDING, v?.let { Base32.encode(it) }).apply()
+
+    /** 부모 OTP 앱에 나온 코드로 새 키 등록을 확인한다. */
+    fun confirmPending(code: String, now: Long = System.currentTimeMillis()): CodeResult {
+        val key = pendingSecret ?: return CodeResult.WRONG
+        val s = session
+        if (now < s.lockoutUntilMs) return CodeResult.LOCKED_OUT
+        val step = Totp.verify(key, code, now, -1, 1, 1)
+        if (step == null) {
+            session = if (s.failures + 1 >= SmsGate.MAX_FAILURES) s.copy(failures = 0, lockoutUntilMs = now + SmsGate.LOCKOUT_MS)
+            else s.copy(failures = s.failures + 1)
+            return CodeResult.WRONG
+        }
+        secret = key
+        pendingSecret = null
+        session = s.copy(sender = null, untilMs = 0, viaMaster = false, lastUsedStep = step, failures = 0) // 새 키: 관리 모드는 닫고 이 코드는 사용 처리
+        return CodeResult.OK
+    }
+
+    /** VPN 필터에서 뺄 앱 (금융 앱, 삼성페이 등). */
+    var exemptApps: Set<String>
+        get() = prefs.getStringSet(K_EXEMPT, emptySet())!!.toSortedSet()
+        set(v) = prefs.edit().putStringSet(K_EXEMPT, v).apply()
+
+    /** 계정 추가 허용이 끝나는 시각(ms). 삼성페이용 삼성 계정 등록 때만 잠시 연다. */
+    var accountsUntil by long(K_ACCOUNTS_UNTIL)
+
+    // --- 마스터키 이메일 ---
+    /** 마스터키를 받을 부모 이메일. */
+    var mailTo by str(K_MAIL_TO)
+    /** 보내는 Gmail 주소 (이 용도 전용 계정 권장). */
+    var smtpUser by str(K_SMTP_USER)
+    /** 보내는 계정의 앱 비밀번호. 검증용으로 그대로 저장한다 (제품에서는 Keystore로 감쌀 것). */
+    var smtpPassword by str(K_SMTP_PASS)
+    var smtpHost: String
+        get() = prefs.getString(K_SMTP_HOST, "smtp.gmail.com")!!
+        set(v) = prefs.edit().putString(K_SMTP_HOST, v).apply()
+    var smtpPort: Int
+        get() = prefs.getInt(K_SMTP_PORT, 465)
+        set(v) = prefs.edit().putInt(K_SMTP_PORT, v).apply()
+
+    /** 남은 1회용 마스터키 (해시만 저장). 없으면 null. */
+    var master: MasterCodes.Book?
+        get() {
+            val salt = prefs.getString(K_M_SALT, null) ?: return null
+            val hashes = prefs.getString(K_M_HASHES, "")!!.split(',').filter { it.isNotEmpty() }
+            return MasterCodes.Book(Base32.decode(salt) ?: return null, hashes)
+        }
+        @SuppressLint("ApplySharedPref") // 쓴 코드는 바로 지워야 하므로 즉시 기록
+        set(v) {
+            if (v == null) prefs.edit().remove(K_M_SALT).remove(K_M_HASHES).commit()
+            else prefs.edit().putString(K_M_SALT, Base32.encode(v.salt)).putString(K_M_HASHES, v.hashes.joinToString(",")).commit()
+        }
+
+    val masterRemaining get() = master?.remaining ?: 0
+
+    /** 폰 화면에서 마스터키를 넣었을 때. 맞으면 그 코드를 지운다. */
+    fun useMasterLocally(input: String, now: Long = System.currentTimeMillis()): CodeResult {
+        val s = session
+        if (now < s.masterLockoutUntilMs) return CodeResult.LOCKED_OUT
+        val book = master
+        val idx = book?.let { MasterCodes.match(input, it) }
+        if (idx == null) {
+            val fails = s.masterFailures + 1
+            session = if (fails >= SmsGate.MASTER_MAX_FAILURES) s.copy(masterFailures = 0, masterLockoutUntilMs = now + SmsGate.MASTER_LOCKOUT_MS)
+            else s.copy(masterFailures = fails)
+            return CodeResult.WRONG
+        }
+        master = book.without(idx)
+        session = s.copy(masterFailures = 0)
+        return CodeResult.OK
+    }
+
+    fun allowlist(): DomainAllowlist =
+        DomainAllowlist(prefs.getStringSet(K_ALLOW, null) ?: DEFAULT_ALLOW)
+
+    fun saveAllowlist(list: DomainAllowlist) {
+        prefs.edit().putStringSet(K_ALLOW, list.all).apply()
+        allowlistVersion++
+    }
+
+    fun isOpen(now: Long = System.currentTimeMillis()) = openUntil > now
+    val isConfigured get() = secret != null && parentNumbers.isNotEmpty()
+
+    private fun str(key: String) = object : kotlin.properties.ReadWriteProperty<Any?, String> {
+        override fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>) = prefs.getString(key, "")!!
+        override fun setValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>, value: String) =
+            prefs.edit().putString(key, value).apply()
+    }
+
+    private fun long(key: String) = object : kotlin.properties.ReadWriteProperty<Any?, Long> {
+        override fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>) = prefs.getLong(key, 0)
+        override fun setValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>, value: Long) =
+            prefs.edit().putLong(key, value).apply()
+    }
+
+    companion object {
+        private const val K_SECRET = "secret"
+        private const val K_PARENTS = "parents"
+        private const val K_S_SENDER = "session_sender"
+        private const val K_S_UNTIL = "session_until"
+        private const val K_S_STEP = "otp_last_step"
+        private const val K_S_FAILS = "otp_failures"
+        private const val K_S_LOCKOUT = "otp_lockout"
+        private const val K_S_VIA_MASTER = "session_via_master"
+        private const val K_M_FAILS = "master_failures"
+        private const val K_M_LOCKOUT = "master_lockout"
+        private const val K_M_SALT = "master_salt"
+        private const val K_EXEMPT = "exempt_apps"
+        private const val K_ACCOUNTS_UNTIL = "accounts_until"
+        private const val K_MAIL_TO = "mail_to"
+        private const val K_SMTP_USER = "smtp_user"
+        private const val K_SMTP_PASS = "smtp_pass"
+        private const val K_SMTP_HOST = "smtp_host"
+        private const val K_SMTP_PORT = "smtp_port"
+        private const val K_M_HASHES = "master_hashes"
+        private const val K_PENDING = "pending_secret"
+        private const val K_OPEN_UNTIL = "open_until"
+        private const val K_BONUS_UNTIL = "bonus_until"
+        private const val K_PAUSE_UNTIL = "pause_until"
+        private const val K_LOCKDOWN = "lockdown"
+        private const val K_UPSTREAM = "upstream_dns"
+        private const val K_ALLOW = "allowlist"
+        private const val K_RULES = "rules"
+        private const val K_REPORT = "report_minute"
+        private const val K_NET_BLOCKED = "net_blocked"
+        private const val K_DEVICE_LOCKED = "device_locked"
+        private const val K_SUSPENDED = "suspended"
+        private const val K_DECISION = "decision"
+
+        /** 검증용 기본 허용목록. */
+        val DEFAULT_ALLOW = setOf("ebs.co.kr", "ebsi.co.kr")
+
+        val DEFAULT_RULES = """
+            # 예시 규칙입니다. 필요에 맞게 고치세요.
+            # DEVICE   <요일> <시간>          기기 전체 잠금 (전화만 가능)
+            # INTERNET <요일> <시간>          인터넷 전부 차단
+            # APPS     <패키지,...> <요일> <시간>   그 시간에 앱 정지
+            # LIMIT    <패키지,...> <하루 분>       여러 앱 합쳐 하루 사용량
+            DEVICE 일-목 23:00-07:00
+            DEVICE 금,토 23:30-08:00
+        """.trimIndent()
+
+        /** VPN 서비스가 허용목록을 다시 읽어야 하는지 알 수 있게 바뀔 때마다 증가. */
+        @Volatile var allowlistVersion = 0
+
+        fun get(context: Context): Store {
+            val dp = context.applicationContext.createDeviceProtectedStorageContext()
+            return Store(dp.getSharedPreferences("kidguard", Context.MODE_PRIVATE))
+        }
+    }
+}

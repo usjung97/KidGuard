@@ -1,0 +1,292 @@
+package kidguard.core
+
+/**
+ * 부모가 문자로 보내는 제어 명령.
+ *
+ * 부모 폰에는 OTP 앱(Google Authenticator 등)만 있으면 된다. 흐름:
+ *
+ *   KG 123456                 OTP 코드로 관리 모드를 연다 (15분, 명령마다 연장)
+ *   KG OPEN 30                관리 모드 중에는 코드 없이 명령만
+ *   KG RULE ADD DEVICE 월-금 22:00-07:00
+ *   KG END                    관리 모드를 닫는다
+ *
+ *   KG 123456 PAUSE 60        코드와 명령을 한 번에 보내도 된다
+ *
+ *   KG ABCDE-FGHJK            부모 폰이 없을 때: 종이에 적어 둔 1회용 마스터키 (빌린 폰에서도 됨)
+ *
+ * 관리 모드는 코드를 보낸 그 번호에만 열린다. OTP 코드는 등록된 부모 번호에서만 받고,
+ * 그 밖의 번호는 마스터키로 연 관리 모드가 아니면 무시한다.
+ */
+sealed class Command(val verb: String) {
+    data object Lock : Command("LOCK")
+    data class OpenInternet(val minutes: Int) : Command("OPEN")
+    data object CloseInternet : Command("CLOSE")
+    data class AllowDomain(val domain: String) : Command("ALLOW")
+    data class DenyDomain(val domain: String) : Command("DENY")
+    data object Sites : Command("SITES")
+    data object Ring : Command("RING")
+    data object Status : Command("STATUS")
+    /** 모든 제한을 풀고 Device Owner를 해제한다. 기술 검증 중 기기를 되돌리기 위한 비상 탈출구. */
+    data object Release : Command("RELEASE")
+    /** n분 동안 시간제한 규칙을 풀어 준다. 0 이면 취소. (허용 도메인 필터는 그대로) */
+    data class Bonus(val minutes: Int) : Command("BONUS")
+    /** n분 동안 즉시 기기 잠금. 0 이면 취소. */
+    data class Pause(val minutes: Int) : Command("PAUSE")
+    data object Rules : Command("RULES")
+    data class RuleAdd(val rule: String) : Command("RULE ADD")
+    data class RuleDel(val number: Int) : Command("RULE DEL")
+    /** 매일 보고 시각 (0시부터 분). -1 이면 끄기. */
+    data class Report(val minuteOfDay: Int) : Command("REPORT")
+    /** 남은 마스터키를 모두 없앤다 (적어 둔 종이를 잃어버렸을 때). 새로 만드는 건 폰 화면에서만. */
+    data object MasterOff : Command("MASTER OFF")
+    /** 새 마스터키를 만들어 부모 이메일로만 보낸다 (화면에 표시하지 않음). 메일이 실패하면 이전 키 유지. */
+    data object MasterNew : Command("MASTER NEW")
+    /** 이 앱을 VPN 필터에서 뺀다 (금융 앱, 삼성페이 등). 그 앱은 필터 없이 인터넷을 쓴다. */
+    data class ExemptAdd(val pkg: String) : Command("EXEMPT ADD")
+    data class ExemptDel(val pkg: String) : Command("EXEMPT DEL")
+    data object Exempts : Command("EXEMPTS")
+    /** 설치된 앱 이름과 패키지 이름 목록 (EXEMPT, APPS, LIMIT 에 쓸 이름 찾기). */
+    data object AppList : Command("APPLIST")
+    /** 최근 차단된 사이트 목록 (어떤 주소를 허용해야 앱이 동작하는지 찾기). */
+    data object Blocked : Command("BLOCKED")
+    /** n분 동안 계정 추가를 허용 (삼성페이용 삼성 계정 등록). 0 이면 바로 닫기. */
+    data class Accounts(val minutes: Int) : Command("ACCOUNTS")
+
+    companion object {
+        const val MAX_OPEN_MINUTES = 240
+        const val MAX_BONUS_MINUTES = 240
+        const val MAX_PAUSE_MINUTES = 720
+        const val MAX_ACCOUNT_MINUTES = 60
+
+        /** "OPEN 30" 같은 명령 부분을 해석한다. 이해할 수 없으면 null. */
+        fun parse(tokens: List<String>): Command? {
+            if (tokens.isEmpty()) return null
+            val verb = tokens[0].uppercase()
+            val args = tokens.drop(1)
+            fun noArg(c: Command) = if (args.isEmpty()) c else null
+            fun minutes(range: IntRange) = args.singleOrNull()?.toIntOrNull()?.takeIf { it in range }
+            return when (verb) {
+                "LOCK" -> noArg(Lock)
+                "CLOSE" -> noArg(CloseInternet)
+                "SITES" -> noArg(Sites)
+                "RING" -> noArg(Ring)
+                "STATUS" -> noArg(Status)
+                "RELEASE" -> noArg(Release)
+                "RULES" -> noArg(Rules)
+                "OPEN" -> minutes(1..MAX_OPEN_MINUTES)?.let { OpenInternet(it) }
+                "BONUS" -> minutes(0..MAX_BONUS_MINUTES)?.let { Bonus(it) }
+                "PAUSE" -> minutes(0..MAX_PAUSE_MINUTES)?.let { Pause(it) }
+                "ALLOW" -> args.singleOrNull()?.let { Domains.normalize(it) }?.let { AllowDomain(it) }
+                "DENY" -> args.singleOrNull()?.let { Domains.normalize(it) }?.let { DenyDomain(it) }
+                "REPORT" -> args.singleOrNull()?.let { a ->
+                    if (a.uppercase() == "OFF") Report(-1)
+                    else Regex("^(\\d{1,2}):(\\d{2})$").matchEntire(a)?.destructured
+                        ?.let { (h, m) -> h.toInt() * 60 + m.toInt() }
+                        ?.takeIf { it in 0 until 1440 && a.substringAfter(':').toInt() < 60 }?.let { Report(it) }
+                }
+                "EXEMPTS" -> noArg(Exempts)
+                "APPLIST" -> noArg(AppList)
+                "BLOCKED" -> noArg(Blocked)
+                "ACCOUNTS" -> minutes(0..MAX_ACCOUNT_MINUTES)?.let { Accounts(it) }
+                "EXEMPT" -> {
+                    val pkg = args.getOrNull(1)?.takeIf { args.size == 2 && Packages.isValid(it) }
+                    when (args.firstOrNull()?.uppercase()) {
+                        "ADD" -> pkg?.let { ExemptAdd(it) }
+                        "DEL" -> pkg?.let { ExemptDel(it) }
+                        else -> null
+                    }
+                }
+                "MASTER" -> when (args.singleOrNull()?.uppercase()) {
+                    "OFF" -> MasterOff
+                    "NEW" -> MasterNew
+                    else -> null
+                }
+                "RULE" -> when (args.firstOrNull()?.uppercase()) {
+                    "ADD" -> args.drop(1).joinToString(" ").takeIf { line ->
+                        runCatching { TimeRuleParser.parse(line).size == 1 }.getOrDefault(false)
+                    }?.let { RuleAdd(it) }
+                    "DEL" -> args.getOrNull(1)?.toIntOrNull()?.takeIf { it >= 1 && args.size == 2 }?.let { RuleDel(it) }
+                    else -> null
+                }
+                else -> null
+            }
+        }
+    }
+}
+
+/** 문자 관리 모드 상태. 앱이 저장해 두었다가 다음 문자 때 넘겨준다. */
+data class SessionState(
+    val sender: String? = null,
+    val untilMs: Long = 0,
+    val lastUsedStep: Long = -1,
+    val failures: Int = 0,
+    val lockoutUntilMs: Long = 0,
+    /** 이 관리 모드가 마스터키로 열렸는지 (일부 명령 제한). */
+    val viaMaster: Boolean = false,
+    val masterFailures: Int = 0,
+    val masterLockoutUntilMs: Long = 0,
+) {
+    fun isOpenFor(sender: String, nowMs: Long) =
+        this.sender != null && nowMs < untilMs && PhoneNumbers.same(this.sender, sender)
+}
+
+sealed class SmsAction {
+    /** 명령 문자가 아니거나 부모 번호가 아님: 아무것도 하지 않는다. */
+    data object Ignore : SmsAction()
+    /** 이 내용으로 답장만 한다. */
+    data class Reply(val text: String) : SmsAction()
+    /** 명령을 실행하고 결과를 답장한다. */
+    data class Run(val command: Command) : SmsAction()
+}
+
+/** @param usedMasterIndex 이번에 쓴 마스터키 위치. 호출자가 저장소에서 지워야 한다. */
+data class SmsOutcome(val state: SessionState, val action: SmsAction, val usedMasterIndex: Int? = null)
+
+object SmsGate {
+    const val PREFIX = "KG"
+    const val SESSION_MS = 15 * 60_000L
+    const val MAX_FAILURES = 5
+    const val LOCKOUT_MS = 30 * 60_000L
+    /** 문자 지연과 시계 오차를 감안해 5분 전 코드까지 받는다. */
+    const val PAST_STEPS = 10
+    const val FUTURE_STEPS = 2
+    /** 마스터키는 아무 번호에서나 받으므로 실패 횟수를 따로 센다 (아이가 부모의 OTP를 막지 못하게). */
+    const val MASTER_MAX_FAILURES = 10
+    const val MASTER_LOCKOUT_MS = 60 * 60_000L
+    /** 마스터키로 연 관리 모드에서는 쓸 수 없는 명령. */
+    val MASTER_FORBIDDEN = setOf("RELEASE", "MASTER OFF", "MASTER NEW")
+
+    val HELP = """
+        KG <OTP코드>: 관리 모드 열기(15분)
+        OPEN 분 / CLOSE: 인터넷 전체 허용/닫기
+        ALLOW 도메인 / DENY 도메인 / SITES
+        BONUS 분 / PAUSE 분 (0=취소)
+        RULES / RULE ADD 규칙 / RULE DEL 번호
+        REPORT HH:MM|OFF / STATUS / RING / LOCK
+        APPLIST: 설치된 앱 / BLOCKED: 최근 차단된 사이트
+        EXEMPT ADD 패키지 / EXEMPT DEL 패키지 / EXEMPTS: 필터 제외 앱
+        ACCOUNTS 분: 계정 추가 허용 (0=닫기)
+        MASTER NEW: 새 마스터키를 이메일로 / MASTER OFF: 모두 없애기
+        END: 관리 모드 닫기
+    """.trimIndent()
+
+    fun handle(
+        body: String,
+        sender: String,
+        nowMs: Long,
+        secret: ByteArray,
+        parents: Collection<String>,
+        state: SessionState,
+        master: MasterCodes.Book? = null,
+    ): SmsOutcome {
+        val tokens = body.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (tokens.firstOrNull()?.uppercase() != PREFIX) return SmsOutcome(state, SmsAction.Ignore)
+        val isParent = parents.any { PhoneNumbers.same(it, sender) }
+
+        var rest = tokens.drop(1)
+        var s = state
+        var usedMaster: Int? = null
+        val first = rest.firstOrNull()
+
+        when {
+            // 1) 마스터키: 어느 번호에서든 받는다.
+            first != null && MasterCodes.looksLike(first) -> {
+                if (nowMs < s.masterLockoutUntilMs) {
+                    return SmsOutcome(s, SmsAction.Reply("마스터키를 여러 번 틀려 잠시 받지 않습니다"))
+                }
+                val idx = master?.let { MasterCodes.match(first, it) }
+                if (idx == null) {
+                    val fails = s.masterFailures + 1
+                    s = if (fails >= MASTER_MAX_FAILURES) s.copy(masterFailures = 0, masterLockoutUntilMs = nowMs + MASTER_LOCKOUT_MS)
+                    else s.copy(masterFailures = fails)
+                    return SmsOutcome(s, SmsAction.Reply("마스터키가 맞지 않습니다 (이미 쓴 코드일 수 있음)"))
+                }
+                usedMaster = idx
+                s = s.copy(sender = sender, untilMs = nowMs + SESSION_MS, viaMaster = true, masterFailures = 0)
+                rest = rest.drop(1)
+                if (rest.isEmpty()) {
+                    val left = master.remaining - 1
+                    return SmsOutcome(s, SmsAction.Reply("마스터키로 관리 모드 열림 (15분, 남은 마스터키 ${left}개). 명령을 보내세요. KG HELP"), idx)
+                }
+            }
+            // 2) OTP 코드: 부모 번호에서만.
+            first != null && first.length == Totp.DIGITS && first.all(Char::isDigit) -> {
+                if (!isParent) return SmsOutcome(state, SmsAction.Ignore)
+                if (nowMs < s.lockoutUntilMs) {
+                    val min = (s.lockoutUntilMs - nowMs + 59_999) / 60_000
+                    return SmsOutcome(s, SmsAction.Reply("코드를 여러 번 틀려 ${min}분 뒤에 다시 시도하세요"))
+                }
+                val step = Totp.verify(secret, first, nowMs, s.lastUsedStep, PAST_STEPS, FUTURE_STEPS)
+                if (step == null) {
+                    val fails = s.failures + 1
+                    s = if (fails >= MAX_FAILURES) s.copy(failures = 0, lockoutUntilMs = nowMs + LOCKOUT_MS)
+                    else s.copy(failures = fails)
+                    return SmsOutcome(s, SmsAction.Reply("코드가 맞지 않습니다 (이미 쓴 코드이거나 시간이 지남). 새 코드로 보내 주세요"))
+                }
+                s = s.copy(sender = sender, untilMs = nowMs + SESSION_MS, lastUsedStep = step, failures = 0, viaMaster = false)
+                rest = rest.drop(1)
+                if (rest.isEmpty()) {
+                    return SmsOutcome(s, SmsAction.Reply("관리 모드 열림 (15분). 명령을 보내세요. 도움말: KG HELP"))
+                }
+            }
+            // 3) 열린 관리 모드 안의 명령.
+            s.isOpenFor(sender, nowMs) -> s = s.copy(untilMs = nowMs + SESSION_MS) // 명령마다 15분 연장
+            // 부모가 아닌 번호에는 답장하지 않는다 (부모 번호가 아닌 곳의 문자는 실패 횟수도 세지 않음).
+            !isParent -> return SmsOutcome(state, SmsAction.Ignore)
+            else -> return SmsOutcome(s, SmsAction.Reply("관리 모드가 아닙니다. 먼저 KG <OTP코드> 를 보내세요"))
+        }
+
+        val outcome: SmsOutcome = when (rest.firstOrNull()?.uppercase()) {
+            null -> SmsOutcome(s, SmsAction.Reply("명령이 비어 있습니다. KG HELP"))
+            "END" -> SmsOutcome(s.copy(sender = null, untilMs = 0, viaMaster = false), SmsAction.Reply("관리 모드를 닫았습니다"))
+            "HELP" -> SmsOutcome(s, SmsAction.Reply(HELP))
+            else -> {
+                val command = Command.parse(rest)
+                when {
+                    command == null ->
+                        SmsOutcome(s, SmsAction.Reply("이해하지 못한 명령: ${rest.joinToString(" ")}. KG HELP"))
+                    s.viaMaster && command.verb in MASTER_FORBIDDEN ->
+                        SmsOutcome(s, SmsAction.Reply("마스터키로 연 관리 모드에서는 ${command.verb} 를 할 수 없습니다"))
+                    else -> SmsOutcome(s, SmsAction.Run(command))
+                }
+            }
+        }
+        return outcome.copy(usedMasterIndex = usedMaster)
+    }
+}
+
+object PhoneNumbers {
+    /** "+82 10-1234-5678", "010-1234-5678", "01012345678" 을 같은 번호로 본다. */
+    fun normalize(number: String): String {
+        val digits = number.filter { it.isDigit() }
+        return if (digits.startsWith("82") && digits.length >= 11) "0" + digits.substring(2) else digits
+    }
+
+    fun same(a: String, b: String): Boolean {
+        val na = normalize(a)
+        return na.isNotEmpty() && na == normalize(b)
+    }
+}
+
+/** 규칙 원문을 줄 번호로 다룬다 (문자로 목록 보기·추가·삭제). 주석과 빈 줄은 번호에서 뺀다. */
+object RuleBook {
+    fun rules(text: String): List<String> =
+        text.lines().map { it.substringBefore('#').trim() }.filter { it.isNotEmpty() }
+
+    fun numbered(text: String): String =
+        rules(text).mapIndexed { i, r -> "${i + 1}) $r" }.joinToString("\n").ifEmpty { "규칙 없음" }
+
+    fun add(text: String, rule: String): String = (text.trimEnd() + "\n" + rule.trim()).trimStart()
+
+    /** n번째 규칙 줄을 지운다. 번호가 없으면 null. */
+    fun delete(text: String, n: Int): String? {
+        var count = 0
+        val lines = text.lines()
+        val idx = lines.indexOfFirst { line ->
+            if (line.substringBefore('#').isNotBlank()) count++
+            count == n && line.substringBefore('#').isNotBlank()
+        }
+        if (idx < 0) return null
+        return lines.filterIndexed { i, _ -> i != idx }.joinToString("\n")
+    }
+}
