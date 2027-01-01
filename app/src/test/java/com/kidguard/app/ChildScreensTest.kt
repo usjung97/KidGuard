@@ -94,6 +94,10 @@ class ChildScreensTest {
         store.parentNumbers = listOf("010-1234-5678")
         store.secret = Totp.newSecret()
         store.addCommandLog(Store.CommandEntry(System.currentTimeMillis() - 3 * 60_000, "010-1234-5678", "KG ●●●●●● STATUS", "실행: 상태", true))
+        // 카카오톡이 설치된 폰: 등록 전 점검에 경고가 나와야 한다
+        shadowOf(context.packageManager).installPackage(android.content.pm.PackageInfo().apply {
+            packageName = "com.kakao.talk"; applicationInfo = android.content.pm.ApplicationInfo().apply { packageName = "com.kakao.talk" }
+        })
         val a = launch()
         Shot.screen(a, "child-06-home-needs-setup")
         a.nav.push(a.ownerGuideScreen()); Shot.screen(a, "child-07-owner-guide")

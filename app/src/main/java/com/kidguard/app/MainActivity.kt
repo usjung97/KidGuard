@@ -600,6 +600,7 @@ class MainActivity : Activity() {
             typeface = android.graphics.Typeface.MONOSPACE; setTextIsSelectable(true)
             background = ui.rounded(0xFFEDEFF3.toInt(), 8); setPadding(ui.dp(10), ui.dp(8), ui.dp(10), ui.dp(8))
         }
+        if (!owner) addPrecheck(this)
         addView(ui.card {
             addView(ui.heading("1. 계정 지우기"))
             addView(ui.body("설정 → 계정 및 백업 → 계정 관리에서 모든 계정을 지웁니다. 카카오톡 같은 앱이 만든 계정은 그 앱을 지워야 없어집니다. PC에서 남은 계정을 확인하세요 (Accounts: 0 만 나와야 함):").apply { setPadding(0, ui.dp(6), 0, ui.dp(8)) })
@@ -610,8 +611,11 @@ class MainActivity : Activity() {
         addView(ui.card {
             addView(ui.heading("2. 관리 권한 등록"))
             addView(ui.body("휴대폰의 USB 디버깅을 켜고 PC에 연결한 뒤:").apply { setPadding(0, ui.dp(6), 0, ui.dp(8)) })
-            addView(code("adb shell dpm set-device-owner com.kidguard.app/.KidGuardAdminReceiver\nadb shell appops set com.kidguard.app GET_USAGE_STATS allow"))
-            addView(ui.caption("\"Success: Device owner set\"가 나오면 성공입니다.").apply { setPadding(0, ui.dp(8), 0, 0) })
+            addView(code("adb shell dpm set-device-owner com.kidguard.app/.KidGuardAdminReceiver"))
+            addView(ui.caption("\"Success: Device owner set\"가 나오면 성공입니다. 처음 한 번만 하면 되고, 앱 업데이트 뒤에도 그대로 남습니다.").apply { setPadding(0, ui.dp(8), 0, ui.dp(10)) })
+            addView(ui.body("(선택) 앱 하루 사용 시간 규칙을 쓸 때만:"))
+            addView(code("adb shell appops set com.kidguard.app GET_USAGE_STATS allow").apply { (layoutParams as? LinearLayout.LayoutParams)?.topMargin = ui.dp(6) })
+            addView(ui.caption("adb 대신 처음 설정 4단계(또는 고급 설정)의 '사용 시간 측정 권한'을 눌러 켜도 됩니다.").apply { setPadding(0, ui.dp(8), 0, 0) })
         })
         addView(ui.card {
             addView(ui.heading("흔한 오류"))
@@ -620,6 +624,28 @@ class MainActivity : Activity() {
         addView(ui.button("다시 확인") {
             nav.refresh(force = true)
             Dialogs.toast(this@MainActivity, if (policy.isDeviceOwner) "관리 권한이 확인되었습니다" else "아직 관리 권한이 없습니다")
+        })
+    }
+
+    /** 관리 권한 등록 전 점검 카드: 보이는 계정, 계정을 만드는 앱, 프로필 수. */
+    private fun addPrecheck(parent: LinearLayout) {
+        val r = OwnerPrecheck.run(this)
+        parent.addView(ui.card {
+            addView(ui.heading("등록 전 점검"))
+            addView(ui.caption("계정이 하나라도 있거나 보안 폴더·듀얼 메신저가 있으면 등록이 실패합니다.").apply { setPadding(0, ui.dp(4), 0, ui.dp(8)) })
+            addView(ui.fact("프로필", if (r.profiles <= 1) "1개 ✓" else "${r.profiles}개 ✗ (보안 폴더·듀얼 메신저·업무 프로필 지우기)",
+                if (r.profiles <= 1) Tone.SUCCESS.fg else Tone.DANGER.fg))
+            addView(ui.fact("보이는 계정", if (r.visibleAccounts.isEmpty()) "없음" else r.visibleAccounts.joinToString("\n") + " ✗",
+                if (r.visibleAccounts.isEmpty()) Palette.TEXT else Tone.DANGER.fg))
+            addView(ui.fact("계정을 만드는 앱", if (r.accountApps.isEmpty()) "없음 ✓" else r.accountApps.joinToString(", ") + " ⚠️",
+                if (r.accountApps.isEmpty()) Tone.SUCCESS.fg else Tone.WARNING.fg))
+            if (r.accountApps.isNotEmpty()) addView(ui.caption("이 앱들에 로그인했다면 계정이 남아 있습니다. 가장 확실한 방법은 등록이 끝날 때까지 지워 두는 것입니다 (등록 뒤 다시 설치).").apply { setPadding(0, ui.dp(6), 0, 0) })
+            addView(ui.caption("Google·삼성 계정은 앱이 볼 수 없습니다. '계정 관리 열기'에서 직접 확인하고 로그아웃(삭제)하세요. " +
+                "Android는 다른 앱의 계정을 보여 주지 않으므로, 마지막 확인은 아래 1번의 PC 명령으로 합니다.").apply { setPadding(0, ui.dp(8), 0, ui.dp(8)) })
+            addView(ui.buttons(
+                ui.button("계정 관리 열기", ButtonStyle.SECONDARY) { runCatching { openExternal(Intent(Settings.ACTION_SYNC_SETTINGS)) } },
+                ui.button("다시 점검", ButtonStyle.SECONDARY) { nav.refresh(force = true) },
+            ))
         })
     }
 
