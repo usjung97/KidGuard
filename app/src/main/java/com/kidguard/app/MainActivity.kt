@@ -143,6 +143,7 @@ class MainActivity : Activity() {
             addView(ui.fact("보호자", "${store.parentNumbers.size}명 연결됨"))
             addView(ui.fact("보호자 문자", lastCommandText()))
             addView(ui.fact("인터넷 제어", Remote.stateText()))
+            addView(ui.fact("앱 버전", com.kidguard.ui.AppUpdater.installedVersionName(this@MainActivity)))
         })
 
         addView(ui.sectionLabel("보호자"))
