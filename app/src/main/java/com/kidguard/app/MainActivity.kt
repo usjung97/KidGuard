@@ -601,8 +601,10 @@ class MainActivity : Activity() {
         }
         addView(ui.card {
             addView(ui.heading("1. 계정 지우기"))
-            addView(ui.body("설정 → 계정 및 백업 → 계정 관리에서 모든 계정을 지웁니다. 카카오톡 같은 앱이 만든 계정은 그 앱을 지워야 없어집니다. PC에서 남은 계정을 확인하세요 (아무것도 안 나와야 함):").apply { setPadding(0, ui.dp(6), 0, ui.dp(8)) })
-            addView(code("adb shell dumpsys account | findstr \"Account {\""))
+            addView(ui.body("설정 → 계정 및 백업 → 계정 관리에서 모든 계정을 지웁니다. 카카오톡 같은 앱이 만든 계정은 그 앱을 지워야 없어집니다. PC에서 남은 계정을 확인하세요 (Accounts: 0 만 나와야 함):").apply { setPadding(0, ui.dp(6), 0, ui.dp(8)) })
+            // 폰 안에서 grep 으로 찾는다 (Windows findstr 은 띄어쓰기를 "또는"으로 읽고 한글 출력에서 오류가 남)
+            addView(code("adb shell \"dumpsys account | grep -E 'Accounts:|Account \\{'\""))
+            addView(ui.caption("Account {name=…} 줄이 나오면 그 계정이 남아 있는 것입니다.").apply { setPadding(0, ui.dp(8), 0, 0) })
         })
         addView(ui.card {
             addView(ui.heading("2. 관리 권한 등록"))

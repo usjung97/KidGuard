@@ -53,12 +53,13 @@
 5. PC에서 아래를 차례로 입력합니다.
    ```
    adb devices
-   adb shell dumpsys account | findstr "Account {"
+   adb shell "dumpsys account | grep -E 'Accounts:|Account \{'"
    adb install kidguard-child.apk
    adb shell dpm set-device-owner com.kidguard.app/.KidGuardAdminReceiver
    adb shell appops set com.kidguard.app GET_USAGE_STATS allow
    ```
-   - 두 번째 줄(계정 확인)은 **아무것도 나오지 않아야** 합니다 (Mac은 `findstr` 대신 `grep "Account {"`).
+   - 두 번째 줄(계정 확인)은 **`Accounts: 0`만 나와야** 합니다. 큰따옴표까지 그대로 입력하세요 (Windows, Mac 모두 같은 명령).
+     `Account {name=…, type=…}` 줄이 나오면 그 계정이 남아 있는 것입니다.
      계정이 하나라도 나오면 네 번째 줄이 실패합니다 → [문제 해결 P-2](#p-2-dpm-set-device-owner-가-already-some-accounts-로-실패)
    - `adb devices` 에 기기가 `device` 로 보여야 합니다 (`unauthorized` 면 4번을 다시).
    - 설치 중 "Play 프로텍트" 경고가 뜨면 "무시하고 설치".
@@ -246,9 +247,11 @@ Android 13부터 Play 스토어가 아닌 곳(파일)에서 설치한 앱은 문
 java.lang.IllegalStateException: Not allowed to set the device owner because there are already some accounts on the device.
 ```
 자녀 폰에 계정이 있으면 관리 권한을 등록할 수 없습니다. Google·삼성 계정뿐 아니라 **카카오톡 같은 앱이 만든 계정**도 해당됩니다.
-1. 어떤 계정이 있는지 확인: `adb shell dumpsys account | findstr "Account {"`
+1. 어떤 계정이 있는지 확인: `adb shell "dumpsys account | grep -E 'Accounts:|Account \{'"`
+   - `Accounts: 0`이면 계정 없음. `Account {name=…, type=com.google}`은 Google, `type=com.osp.app.signin`은 삼성 계정, 그 밖의 type은 앱이 만든 계정입니다.
+   - Windows의 `findstr "Account {"`는 쓰지 마세요. 띄어쓰기를 "또는"으로 읽어 엉뚱한 줄이 나오고, 한글 때문에 "쓰기 오류"가 납니다.
 2. 설정 → 계정 및 백업 → 계정 관리에서 모두 삭제. 목록에는 있는데 여기 안 보이는 계정은 **그 앱을 삭제**합니다.
-3. 1번 명령에 아무것도 안 나오면 등록 명령을 다시 실행 → `Success` 확인.
+3. 1번 명령에 `Accounts: 0`만 나오면 등록 명령을 다시 실행 → `Success` 확인.
 4. 계정이 지워지지 않거나 `several users` 가 나오면 공장 초기화 후 **계정 없이** 다시 합니다.
 - 등록 뒤 Google·삼성 계정이 필요하면 `보호자 설정 → 금융·결제 앱 → 삼성 계정 로그인 허용`(10분)으로 추가합니다.
 
@@ -303,6 +306,7 @@ QR과 6자리 확인(연결)은 두 앱의 **키**만 맞추는 단계입니다.
 | 2027-01 | 기본 카메라 QR로 키 저장·6자리 확인은 성공 (H-1), 하지만 사용이 불편함 (P-8) |
 | 2027-01 | 자녀 폰 SMS 허용 후 화면에서 비상 코드 입력 → 보호자 폰에 알림 문자 도착 (5-2 일부 확인) |
 | 2027-01 | 보호자 앱에서 코드를 만들 수 없어 더 이상 제어 불가 → 리커버리 초기화 필요 (P-7) |
+| 2027-01 | 안내했던 계정 확인 명령(`findstr "Account {"`)이 Windows에서 엉뚱한 줄과 "쓰기 오류"를 냄 → 폰 안에서 찾는 `grep` 명령으로 수정 (P-2) |
 | 2027-01 | 위 문제들을 반영해 앱 개선: 권한·관리 권한 안내, 앱 안 QR 찍기, 새 QR 만들기, 연결 시험, 받은 명령 기록, 보호자 폰 추가 QR, 비상 코드 연결 복구 (검증 J) |
 
 ## 결과 보내는 법
