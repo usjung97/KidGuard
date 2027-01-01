@@ -85,6 +85,7 @@ class MainActivity : Activity() {
         nav.refresh()
         // 문자 명령(보호 다시 켜기, 인터넷 열기 등)이나 알람으로 상태가 바뀌면 열려 있는 화면에 바로 반영한다
         store.listen(storeListener)
+        Remote.start(this)
         handler.postDelayed(periodicRefresh, REFRESH_MS)
     }
 
@@ -141,6 +142,7 @@ class MainActivity : Activity() {
             addView(ui.fact("규칙", "${RuleBook.rules(store.rulesText).size}개"))
             addView(ui.fact("보호자", "${store.parentNumbers.size}명 연결됨"))
             addView(ui.fact("보호자 문자", lastCommandText()))
+            addView(ui.fact("인터넷 제어", Remote.stateText()))
         })
 
         addView(ui.sectionLabel("보호자"))

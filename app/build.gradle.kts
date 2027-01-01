@@ -17,6 +17,8 @@ android {
         versionCode = (findProperty("kgVersionCode") as String?)?.toInt() ?: 1
         versionName = (findProperty("kgVersionName") as String?) ?: "0.1-poc"
         // 앱 안 업데이트가 릴리스를 받을 GitHub 저장소 ("소유자/이름"). 비어 있으면 업데이트 기능이 꺼진다.
+        // 인터넷 제어에 쓰는 Firebase 실시간 데이터베이스 주소. 비어 있으면 문자로만 제어한다.
+        buildConfigField("String", "FIREBASE_URL", "\"${(findProperty("kgFirebaseUrl") as String?).orEmpty()}\"")
         buildConfigField("String", "UPDATE_REPO", "\"${(findProperty("kgUpdateRepo") as String?).orEmpty()}\"")
     }
 

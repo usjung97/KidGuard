@@ -33,7 +33,7 @@ class FilterVpnService : VpnService() {
     @Volatile private var allow = DomainAllowlist()
     @Volatile private var allowVersion = -1
 
-    override fun onCreate() { super.onCreate(); running = this }
+    override fun onCreate() { super.onCreate(); running = this; Remote.start(this) }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (Store.get(this).isOpen()) { shutdown(); return START_NOT_STICKY }

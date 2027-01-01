@@ -105,7 +105,11 @@ object Updates {
         val text = "[KidGuard] UPDATE: 완료 ${from ?: "?"} → $now"
         val to = p.getString(K_NOTIFY, null)
         val store = Store.get(context)
-        (if (to != null) listOf(to) else store.parentNumbers).forEach { StatusReport.send(context, it, text) }
+        when (to) {
+            Remote.FROM -> Remote.sendToParent(context, text) // 인터넷으로 요청했으면 인터넷으로 (안 되면 문자)
+            null -> store.parentNumbers.forEach { StatusReport.send(context, it, text) }
+            else -> StatusReport.send(context, to, text)
+        }
         store.addCommandLog(Store.CommandEntry(System.currentTimeMillis(), "이 폰", "앱 업데이트", "완료: ${from ?: "?"} → $now", true))
         p.edit().clear().apply()
     }

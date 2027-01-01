@@ -19,6 +19,10 @@
 #       Variables 에 KIDGUARD_UPDATE_REPO = 소유자/KidGuard-releases
 #       Secrets   에 KIDGUARD_RELEASE_TOKEN = 그 저장소에 Contents 쓰기 권한이 있는 토큰(fine-grained)
 #     을 넣는다. 릴리스가 이 저장소와 배포용 저장소 모두에 올라가고, 앱은 배포용 저장소에서 받는다.
+#
+# 인터넷 제어 (선택): Variables 에 KIDGUARD_FIREBASE_URL = Firebase 실시간 데이터베이스 주소
+#   (예: https://kidguard-xxxx-default-rtdb.asia-southeast1.firebasedatabase.app). 없으면 문자로만 제어한다.
+#   보안 규칙은 firebase/database.rules.json 을 Firebase 콘솔에 붙여 넣는다 (README "인터넷 제어").
 name: Release
 
 on:
@@ -44,6 +48,7 @@ jobs:
     env:
       TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
       UPDATE_REPO: ${{ vars.KIDGUARD_UPDATE_REPO || github.repository }}
+      FIREBASE_URL: ${{ vars.KIDGUARD_FIREBASE_URL }}
     steps:
       - uses: actions/checkout@v4
 
@@ -86,7 +91,7 @@ jobs:
         run: |
           echo "sdk.dir=$ANDROID_HOME" > local.properties
           ./gradlew --no-daemon :core:test :app:assembleDebug :parent:assembleDebug \
-            -PkgVersionName="${TAG#v}" -PkgVersionCode="${{ github.run_number }}" -PkgUpdateRepo="$UPDATE_REPO"
+            -PkgVersionName="${TAG#v}" -PkgVersionCode="${{ github.run_number }}" -PkgUpdateRepo="$UPDATE_REPO" -PkgFirebaseUrl="$FIREBASE_URL"
 
       - name: Collect files
         run: |
@@ -122,6 +127,7 @@ jobs:
             echo
             echo "- $SIGN_NOTE"
             echo "- 버전 ${TAG#v} (빌드 ${{ github.run_number }}), 커밋 ${GITHUB_SHA::7}, 앱 업데이트 주소 \`$UPDATE_REPO\`"
+            if [ -n "$FIREBASE_URL" ]; then echo "- 인터넷 제어: 켜짐 (답이 없으면 문자로)"; else echo "- 인터넷 제어: 꺼짐 (문자로만). README의 '인터넷 제어'를 보세요."; fi
             echo "- \`SHA256SUMS.txt\`로 파일이 맞는지 확인할 수 있습니다."
           } > out/notes.md
 

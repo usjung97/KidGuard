@@ -1,0 +1,19 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "ch": {
+      "$channel": {
+        ".validate": "$channel.matches(/^[0-9a-f]{32}$/)",
+        "toKid": {
+          ".read": true,
+          "$msg": { ".write": true, ".validate": "newData.isString() && newData.val().length < 2000" }
+        },
+        "toParent": {
+          ".read": true,
+          "$msg": { ".write": true, ".validate": "newData.isString() && newData.val().length < 8000" }
+        }
+      }
+    }
+  }
+}

@@ -94,10 +94,12 @@ class MainActivity : Activity() {
         nav.refresh()
         tick()
         checkUpdateQuietly()
+        ParentRemote.startListening(this) // 인터넷 답장 받기 (앱이 열려 있는 동안)
     }
 
     override fun onPause() {
         super.onPause()
+        ParentRemote.stopListening()
         Link.listener = null
         handler.removeCallbacksAndMessages(null)
     }
@@ -192,7 +194,7 @@ class MainActivity : Activity() {
         addView(ui.sectionLabel("기타"))
         addView(ui.listCard(listOf(
             ui.row("자녀 폰 화면용 코드", "자녀 폰에서 보호자 설정을 열 때 넣는 6자리", null, "🔢") { nav.push(codeScreen()) },
-            ui.row("주고받은 문자", "보낸 명령과 자녀 폰의 답장 기록", "${store.log().size}건", "💬") { nav.push(historyScreen()) },
+            ui.row("주고받은 기록", "보낸 명령과 자녀 폰의 답장 (인터넷·문자)", "${store.log().size}건", "💬") { nav.push(historyScreen()) },
             ui.row("연결 설정", "자녀 폰 번호, 연결 다시 하기", null, "🔗", Tone.NEUTRAL) { nav.push(connectionScreen()) },
             ui.row("앱 업데이트", "이 앱과 자녀 폰 앱의 새 버전", if (parentUpdateAvailable()) "새 버전" else AppUpdater.installedVersionName(this@MainActivity), "⬆️",
                 if (parentUpdateAvailable()) Tone.WARNING else Tone.NEUTRAL) { nav.push(updateScreen()) },
@@ -314,7 +316,7 @@ class MainActivity : Activity() {
         }
         if (!showLast) return
         store.log().lastOrNull { !it.outgoing }?.let { e ->
-            target.addView(ui.notice("${hm(e.atMs)} 답장 · ${ReplyParser.describeReply(e.text).lineSequence().first().take(80)}", Tone.NEUTRAL, "💬"))
+            target.addView(ui.notice("${hm(e.atMs)} 답장${if (e.net) "(인터넷)" else "(문자)"} · ${ReplyParser.describeReply(e.text).lineSequence().first().take(80)}", Tone.NEUTRAL, if (e.net) "🌐" else "💬"))
         }
     }
 
@@ -469,7 +471,7 @@ class MainActivity : Activity() {
             else -> {
                 addView(ui.hero("연결 시험 중…", "자녀 폰의 답장을 기다리고 있습니다 (${elapsed}초)", Tone.INFO, "📡"))
                 addView(ui.listCard(listOf(
-                    ui.row("상태 확인 문자 보냄", store.kidNumber, "✓", "📤", Tone.SUCCESS, Tone.SUCCESS.fg),
+                    ui.row("상태 확인 보냄", if (ParentRemote.enabled(this@MainActivity)) "인터넷으로 (답이 없으면 25초 뒤 문자로)" else store.kidNumber, "✓", "📤", Tone.SUCCESS, Tone.SUCCESS.fg),
                     ui.row("자녀 폰 답장", if (replies.isEmpty()) "보통 10초~1분 걸립니다" else ReplyParser.describeReply(replies.last().text),
                         if (replies.isEmpty()) "기다리는 중" else "받음", "📥", Tone.INFO),
                 )))
@@ -660,13 +662,13 @@ class MainActivity : Activity() {
 
     // ================= 주고받은 문자 =================
 
-    internal fun historyScreen(): Screen = Screen("주고받은 문자") {
+    internal fun historyScreen(): Screen = Screen("주고받은 기록") {
         val log = store.log().reversed()
         if (log.isEmpty()) { addView(ui.notice("아직 없습니다.", Tone.NEUTRAL)); return@Screen }
         val fmt = SimpleDateFormat("M/d HH:mm", Locale.KOREA)
         log.take(50).forEach { e ->
             addView(ui.card(12) {
-                addView(ui.caption((if (e.outgoing) "↗ 보냄 · " else "↙ 자녀 폰 답장 · ") + fmt.format(Date(e.atMs)),
+                addView(ui.caption((if (e.outgoing) "↗ 보냄 · " else "↙ 자녀 폰 답장 · ") + (if (e.net) "🌐 인터넷 · " else "✉️ 문자 · ") + fmt.format(Date(e.atMs)),
                     if (e.outgoing) Palette.PRIMARY else Tone.SUCCESS.fg))
                 val friendly = if (e.outgoing) ReplyParser.describeCommand(e.text.removeSuffix("  (자동 재전송)")) +
                     (if (e.text.endsWith("(자동 재전송)")) " (자동 재전송)" else "") else ReplyParser.describeReply(e.text)
@@ -688,7 +690,17 @@ class MainActivity : Activity() {
                     else { store.kidNumber = v; nav.refresh() }
                 }
             },
-            ui.row("연결 시험", "문자가 실제로 오가는지 확인", null, "📡") { startConnectionTest() },
+            ui.row("인터넷 제어", if (ParentRemote.configured) "인터넷으로 먼저 보내고, 답이 없으면 문자로" else "이 빌드에는 인터넷 제어 주소가 없습니다",
+                ParentRemote.stateText(this@MainActivity), "🌐", if (ParentRemote.enabled(this@MainActivity)) Tone.INFO else Tone.NEUTRAL) {
+                if (!ParentRemote.configured) Dialogs.info(this@MainActivity, "인터넷 제어", "릴리스를 만들 때 Firebase 주소(KIDGUARD_FIREBASE_URL)를 넣은 앱에서만 쓸 수 있습니다. 지금은 문자로만 제어합니다.")
+                else Dialogs.confirm(this@MainActivity, "인터넷 제어", if (store.netEnabled) "인터넷 제어를 끄고 문자로만 보낼까요?" else "인터넷으로 먼저 보내고, 답이 없으면 문자로 보낼까요?",
+                    if (store.netEnabled) "끄기" else "켜기") {
+                    store.netEnabled = !store.netEnabled
+                    if (store.netEnabled) ParentRemote.startListening(this@MainActivity) else ParentRemote.stopListening()
+                    nav.refresh(force = true)
+                }
+            },
+            ui.row("연결 시험", "명령과 답장이 실제로 오가는지 확인", null, "📡") { startConnectionTest() },
             ui.row("Google OTP 열기", "예비 열쇠 확인 · 자녀 폰 QR 등록", null, "🔑") { openGoogleOtp() },
             ui.row("연결 다시 하기", "자녀 폰의 새 QR로 다시 연결 (앱 재설치, 새 키)", null, "🔁") {
                 Dialogs.confirm(this@MainActivity, "연결 다시 하기", "지금 연결을 지우고 자녀 폰의 QR로 다시 연결합니다.", "다시 연결") {

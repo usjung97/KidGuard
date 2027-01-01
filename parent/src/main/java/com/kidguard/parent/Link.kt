@@ -61,18 +61,34 @@ class ParentStore private constructor(private val prefs: SharedPreferences) {
         set(v) = prefs.edit().putLong("update_checked_at", v).apply()
     val updateManifest: kidguard.core.UpdateManifest? get() = kidguard.core.UpdateManifest.parse(updateManifestText)
 
-    data class Entry(val atMs: Long, val outgoing: Boolean, val text: String)
+    /** 기록 한 줄. [net] 이면 인터넷으로 주고받은 것 (아니면 문자). */
+    data class Entry(val atMs: Long, val outgoing: Boolean, val text: String, val net: Boolean = false)
 
     fun log(): List<Entry> {
         val arr = JSONArray(prefs.getString("log", "[]"))
-        return List(arr.length()) { i -> arr.getJSONObject(i).let { Entry(it.getLong("t"), it.getBoolean("o"), it.getString("x")) } }
+        return List(arr.length()) { i -> arr.getJSONObject(i).let { Entry(it.getLong("t"), it.getBoolean("o"), it.getString("x"), it.optBoolean("n", false)) } }
     }
+
+    /** 인터넷 제어를 쓸지 (연결 설정에서 끌 수 있음). */
+    var netEnabled: Boolean
+        get() = prefs.getBoolean("net_enabled", true)
+        set(v) = prefs.edit().putBoolean("net_enabled", v).apply()
+
+    /** 마지막으로 자녀 폰 답장을 받은 시각 (인터넷·문자 모두). */
+    var lastReplyAt: Long
+        get() = prefs.getLong("last_reply_at", 0)
+        set(v) = prefs.edit().putLong("last_reply_at", v).apply()
+
+    /** 이미 받은 인터넷 답장 (중복 방지). */
+    var netSeen: String
+        get() = prefs.getString("net_seen", "")!!
+        set(v) = prefs.edit().putString("net_seen", v).apply()
 
     @Synchronized
     fun addLog(e: Entry) {
         val list = (log() + e).takeLast(MAX_LOG)
         val arr = JSONArray()
-        list.forEach { arr.put(JSONObject().put("t", it.atMs).put("o", it.outgoing).put("x", it.text)) }
+        list.forEach { arr.put(JSONObject().put("t", it.atMs).put("o", it.outgoing).put("x", it.text).put("n", it.net)) }
         prefs.edit().putString("log", arr.toString()).apply()
     }
 
@@ -127,10 +143,11 @@ object Link {
      * 명령을 보낸다. [command] 는 "OPEN 30" 처럼 KG 뒤 부분 ("" 이면 관리 모드만 열기).
      * 지금 쓸 OTP 코드가 없으면(30초 안에 이미 두 번 씀) 다음 코드가 나올 때 자동으로 보낸다.
      */
-    fun send(context: Context, command: String, forceCode: Boolean = false): String {
+    fun send(context: Context, command: String, forceCode: Boolean = false, forceSms: Boolean = false): String {
         val store = ParentStore.get(context)
         val secret = store.secret ?: return "먼저 설정에서 OTP 키를 넣어 주세요"
         val now = System.currentTimeMillis()
+        if (!forceSms && !forceCode && ParentRemote.enabled(context) && command.trim().isNotEmpty()) return sendNet(context, command.trim())
         val plan = ParentLink.plan(secret, now, store.link, command, forceCode)
         if (plan == null) {
             val wait = Totp.STEP_SECONDS * 1000 - now % (Totp.STEP_SECONDS * 1000) + 500
@@ -145,11 +162,50 @@ object Link {
         return "보냄: ${plan.message}"
     }
 
+    /** 인터넷에서 답이 없을 때 문자로 다시 보내기까지 기다리는 시간. */
+    const val NET_FALLBACK_MS = 25_000L
+
+    /**
+     * 인터넷으로 보낸다. 보내지 못하거나 [NET_FALLBACK_MS] 안에 답장이 없으면 문자로 다시 보낸다
+     * (보낸 인터넷 명령은 먼저 지워 두 번 실행되지 않게 한다).
+     */
+    private fun sendNet(context: Context, command: String): String {
+        val app = context.applicationContext
+        val store = ParentStore.get(app)
+        val now = System.currentTimeMillis()
+        store.link = store.link.copy(lastCommand = command, lastSentAtMs = now, retried = false) // 답장 해석(목록 반영)에 쓴다
+        store.awaiting = command
+        store.addLog(ParentStore.Entry(now, true, "KG $command", net = true))
+        listener?.invoke()
+        Thread {
+            val key = runCatching { ParentRemote.push(app, command) }.getOrNull()
+            if (key == null) {
+                main.post { notice = "인터넷으로 보내지 못해 문자로 보냈습니다"; send(app, command, forceSms = true) }
+                return@Thread
+            }
+            main.postDelayed({
+                if (store.lastReplyAt >= now) return@postDelayed
+                Thread {
+                    ParentRemote.fetchReplies(app) // 듣기 연결이 늦었을 수도 있으니 한 번 직접 확인
+                    if (store.lastReplyAt >= now) return@Thread
+                    val withdrawn = ParentRemote.withdraw(app, key)
+                    main.post {
+                        if (store.lastReplyAt >= now) return@post
+                        notice = if (withdrawn) "인터넷으로 답이 없어 문자로 다시 보냈습니다" else "인터넷 명령이 이미 전달됐을 수 있어 문자로는 보내지 않았습니다. 잠시 기다려 주세요"
+                        if (withdrawn) send(app, command, forceSms = true) else listener?.invoke()
+                    }
+                }.start()
+            }, NET_FALLBACK_MS)
+        }.start()
+        return "보냄(인터넷)"
+    }
+
     /** 아들 폰에서 온 답장 처리. */
-    fun onReply(context: Context, text: String) {
+    fun onReply(context: Context, text: String, net: Boolean = false) {
         val store = ParentStore.get(context)
         val now = System.currentTimeMillis()
-        store.addLog(ParentStore.Entry(now, false, text))
+        store.lastReplyAt = now
+        store.addLog(ParentStore.Entry(now, false, text, net))
         if (text.contains("폰시각")) { store.lastStatusText = text; store.lastStatusAt = now }
         remember(store, text, now)
         store.awaiting = null
