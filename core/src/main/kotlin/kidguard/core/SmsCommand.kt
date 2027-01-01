@@ -55,6 +55,12 @@ sealed class Command(val verb: String) {
      */
     data class Suspend(val minutes: Int?) : Command("SUSPEND")
     data object Resume : Command("RESUME")
+    /**
+     * 보호자 연결 복구 요청 (보호자 앱의 연결 키를 잃었을 때). 24시간 뒤부터 자녀 폰에서 코드 없이 새로 연결할 수 있다.
+     * 요청과 가능해질 때 보호자에게 알림이 가고, 그 사이 [RecoverCancel] 로 취소할 수 있다.
+     */
+    data object Recover : Command("RECOVER")
+    data object RecoverCancel : Command("RECOVER CANCEL")
     /** n분 동안 계정 추가를 허용 (삼성페이용 삼성 계정 등록). 0 이면 바로 닫기. */
     data class Accounts(val minutes: Int) : Command("ACCOUNTS")
 
@@ -92,6 +98,11 @@ sealed class Command(val verb: String) {
                         ?.takeIf { it in 0 until 1440 && a.substringAfter(':').toInt() < 60 }?.let { Report(it) }
                 }
                 "RESUME" -> noArg(Resume)
+                "RECOVER" -> when (args.singleOrNull()?.uppercase()) {
+                    null -> if (args.isEmpty()) Recover else null
+                    "CANCEL" -> RecoverCancel
+                    else -> null
+                }
                 "SUSPEND" -> when {
                     args.singleOrNull()?.uppercase() == "ALL" -> Suspend(null)
                     else -> minutes(1..MAX_SUSPEND_MINUTES)?.let { Suspend(it) }
@@ -179,6 +190,7 @@ object SmsGate {
         EXEMPT ADD 패키지 / EXEMPT DEL 패키지 / EXEMPTS: 필터 제외 앱
         ACCOUNTS 분: 계정 추가 허용 (0=닫기)
         SUSPEND 분|ALL: 보호 기능 일시 해제 / RESUME: 다시 켜기
+        RECOVER: 연결 키 분실 복구 요청 (24시간 뒤) / RECOVER CANCEL: 취소
         MASTER NEW: 새 마스터키를 이메일로 / MASTER OFF: 모두 없애기
         END: 관리 모드 닫기
     """.trimIndent()

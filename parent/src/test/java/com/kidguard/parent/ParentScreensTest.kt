@@ -74,6 +74,31 @@ class ParentScreensTest {
         ).forEach { (name, screen) -> a.nav.push(screen()); Shot.screen(a, name); a.nav.back() }
     }
 
+    @Test fun smsPermissionMissing() {
+        configure()
+        shadowOf(app).denyPermissions(Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS)
+        val a = launch()
+        Shot.screen(a, "parent-05-home-no-sms")
+    }
+
+    @Test fun connectionTest() {
+        configure()
+        val a = launch()
+        val now = System.currentTimeMillis()
+        fun show(name: String, startedAgoSec: Long, setup: () -> Unit = {}) {
+            a.testStartedAt = now - startedAgoSec * 1000
+            setup()
+            a.nav.setRoot(a.homeScreen()); a.nav.push(a.connectionTestScreen()); Shot.screen(a, name)
+        }
+        show("parent-23-test-waiting", 12)
+        show("parent-24-test-no-reply", 200)
+        show("parent-25-test-key-mismatch", 40) {
+            store.addLog(ParentStore.Entry(now - 30_000, false, "[KidGuard] 코드가 맞지 않습니다 (이미 쓴 코드이거나 시간이 지남). 새 코드로 보내 주세요"))
+            store.addLog(ParentStore.Entry(now - 10_000, false, "[KidGuard] 코드가 맞지 않습니다 (이미 쓴 코드이거나 시간이 지남). 새 코드로 보내 주세요"))
+        }
+        show("parent-26-test-success", 30) { store.lastStatusAt = now - 5_000 }
+    }
+
     @Test fun waitingForReply() {
         configure()
         store.awaiting = "RULES"

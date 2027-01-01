@@ -145,9 +145,9 @@ object ReplyParser {
     data class Reply(val verb: String?, val body: String)
 
     private val VERBS = listOf(
-        "RULE ADD", "RULE DEL", "EXEMPT ADD", "EXEMPT DEL", "MASTER NEW", "MASTER OFF",
+        "RULE ADD", "RULE DEL", "EXEMPT ADD", "EXEMPT DEL", "MASTER NEW", "MASTER OFF", "RECOVER CANCEL",
         "LOCK", "OPEN", "CLOSE", "ALLOW", "DENY", "SITES", "RING", "STATUS", "RELEASE", "BONUS", "PAUSE",
-        "RULES", "REPORT", "EXEMPTS", "APPLIST", "BLOCKED", "ACCOUNTS", "SUSPEND", "RESUME",
+        "RULES", "REPORT", "EXEMPTS", "APPLIST", "BLOCKED", "ACCOUNTS", "SUSPEND", "RESUME", "RECOVER",
     )
 
     fun parse(text: String): Reply {
@@ -166,6 +166,7 @@ object ReplyParser {
         "ACCOUNTS" to "계정 추가 허용", "SUSPEND" to "보호 잠시 끄기", "RESUME" to "보호 다시 켜기",
         "REPORT" to "매일 보고 설정", "MASTER NEW" to "새 비상 코드", "MASTER OFF" to "비상 코드 없애기",
         "RELEASE" to "완전 해제", "HELP" to "명령 목록", "END" to "관리 모드 닫기",
+        "RECOVER" to "연결 복구 요청", "RECOVER CANCEL" to "연결 복구 취소",
     )
 
     /**
@@ -175,8 +176,9 @@ object ReplyParser {
     fun describeCommand(message: String): String {
         var t = message.trim().split(Regex("\\s+")).toMutableList()
         if (t.firstOrNull()?.uppercase() == "KG") t.removeAt(0)
-        if (t.firstOrNull()?.let { it.length == 6 && it.all(Char::isDigit) } == true) t.removeAt(0)
-        if (t.firstOrNull()?.let { MasterCodes.looksLike(it) } == true) { t.removeAt(0); if (t.isEmpty()) return "비상 코드로 관리 모드 열기" }
+        // 기록에서는 코드를 ●로 가려 두므로 가린 코드도 코드로 본다
+        if (t.firstOrNull()?.let { it.length == 6 && (it.all(Char::isDigit) || it.all { c -> c == '●' }) } == true) t.removeAt(0)
+        if (t.firstOrNull()?.let { MasterCodes.looksLike(it) || it == "●●●●●-●●●●●" } == true) { t.removeAt(0); if (t.isEmpty()) return "비상 코드로 관리 모드 열기" }
         if (t.isEmpty()) return "관리 모드 열기"
         val two = t.take(2).joinToString(" ").uppercase()
         val verb = if (two in NAMES) two else t[0].uppercase()

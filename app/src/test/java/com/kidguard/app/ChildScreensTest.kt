@@ -42,6 +42,8 @@ class ChildScreensTest {
         store.reportMinute = 21 * 60
         store.lastDecisionText = "제한 없음"
         shadowOf(context.getSystemService(DevicePolicyManager::class.java)).setDeviceOwner(KidGuardAdminReceiver.component(context))
+        shadowOf(context).grantPermissions(android.Manifest.permission.RECEIVE_SMS, android.Manifest.permission.SEND_SMS)
+        Robolectric.buildService(FilterVpnService::class.java).create() // 사이트 필터가 동작 중인 상태로
     }
 
     @Before fun apps() {
@@ -76,7 +78,6 @@ class ChildScreensTest {
             "child-15-sites" to { a.sitesScreen() },
             "child-16-apps" to { a.appsScreen() },
             "child-17-report" to { a.reportScreen() },
-            "child-18-connection" to { a.connectionScreen() },
             "child-19-master" to { a.masterScreen() },
             "child-21-mail" to { a.mailScreen(sendShownAfterSave = false) },
             "child-22-advanced" to { a.advancedScreen() },
@@ -86,6 +87,43 @@ class ChildScreensTest {
         a.nav.push(a.codesScreen()); Shot.screen(a, "child-20-new-codes"); a.nav.back()
         a.nav.home()
         a.nav.push(a.emergencyScreen()); Shot.screen(a, "child-23-emergency")
+    }
+
+    @Test fun needsOwnerAndSms() {
+        // 연결은 했지만 관리 권한 등록 전, 문자 권한도 없는 상태 (실제로 겪은 상황)
+        store.parentNumbers = listOf("010-1234-5678")
+        store.secret = Totp.newSecret()
+        store.addCommandLog(Store.CommandEntry(System.currentTimeMillis() - 3 * 60_000, "010-1234-5678", "KG ●●●●●● STATUS", "실행: 상태", true))
+        val a = launch()
+        Shot.screen(a, "child-06-home-needs-setup")
+        a.nav.push(a.ownerGuideScreen()); Shot.screen(a, "child-07-owner-guide")
+    }
+
+    @Test fun guardianExtras() {
+        configure()
+        val now = System.currentTimeMillis()
+        listOf(
+            Store.CommandEntry(now - 50 * 60_000, "01099998888", "KG ●●●●●● OPEN 30", "무시: 등록된 보호자 번호가 아님", false),
+            Store.CommandEntry(now - 20 * 60_000, "010-1234-5678", "KG ●●●●●● STATUS", "코드가 맞지 않습니다 (이미 쓴 코드이거나 시간이 지남). 새 코드로 보내 주세요", false),
+            Store.CommandEntry(now - 19 * 60_000, "010-1234-5678", "KG ●●●●●● STATUS", "실행: 상태를 답장했습니다", true),
+            Store.CommandEntry(now - 5 * 60_000, "010-1234-5678", "KG OPEN 30", "실행: OK 30분", true),
+        ).forEach { store.addCommandLog(it) }
+        val a = launch()
+        a.nav.push(a.connectionScreen()); Shot.screen(a, "child-18-connection")
+        a.nav.push(a.shareKeyScreen()); Shot.screen(a, "child-25-share-key"); a.nav.back(); a.nav.back()
+        a.nav.push(a.commandLogScreen()); Shot.screen(a, "child-26-command-log")
+    }
+
+    @Test fun recovery() {
+        configure()
+        val now = System.currentTimeMillis()
+        store.recoveryReadyAt = now + 20 * 3_600_000L
+        store.recoveryUntil = store.recoveryReadyAt + Recovery.WINDOW_MS
+        var a = launch()
+        Shot.screen(a, "child-27-home-recovery-waiting")
+        store.recoveryReadyAt = now - 60_000
+        a = launch()
+        Shot.screen(a, "child-28-home-recovery-ready")
     }
 
     @Test fun suspendedHome() {

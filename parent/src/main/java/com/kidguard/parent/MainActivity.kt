@@ -18,6 +18,7 @@ import com.kidguard.ui.Dialogs
 import com.kidguard.ui.Navigator
 import com.kidguard.ui.Navigator.Screen
 import com.kidguard.ui.Palette
+import com.kidguard.ui.PermissionHelp
 import com.kidguard.ui.RuleEditor
 import com.kidguard.ui.Tone
 import com.kidguard.ui.Ui
@@ -55,6 +56,8 @@ class MainActivity : Activity() {
         store = ParentStore.get(this)
         ui = Ui(this)
         nav = Navigator(this, ui)
+        // 확인 코드가 화면에 나오므로 화면 캡처·최근 앱 미리보기를 막는다.
+        window.setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE, android.view.WindowManager.LayoutParams.FLAG_SECURE)
         setContentView(nav.root)
         nav.setRoot(homeScreen())
         askSmsPermission()
@@ -97,6 +100,11 @@ class MainActivity : Activity() {
         handler.removeCallbacksAndMessages(null)
     }
 
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        nav.refresh(force = true)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleOtpLink(intent)
@@ -115,13 +123,16 @@ class MainActivity : Activity() {
         }
         val s = System.currentTimeMillis() / 1000
         if (store.awaiting != null && nav.depth == 1 && s % 5 == 0L) nav.refresh()
+        if (nav.current?.title == TEST_TITLE && s % 2 == 0L) nav.refresh()
         handler.postDelayed({ tick() }, 1000)
     }
 
     // ================= 첫 화면 =================
 
-    internal fun homeScreen() = Screen("KidGuard 보호자", "자녀 폰 관리") {
+    internal fun homeScreen(): Screen = Screen("KidGuard 보호자", "자녀 폰 관리") {
         codeView = null
+        if (PermissionHelp.smsMissing(this@MainActivity)) addView(PermissionHelp.card(ui, this@MainActivity,
+            "자녀 폰으로 명령 문자를 보내고 답장을 읽으려면 필요합니다.", REQ_SMS))
         if (!store.isConfigured) {
             addView(ui.hero("자녀 폰과 연결해 주세요", "처음 한 번만 하면 됩니다 (약 3분)", Tone.INFO, "👋"))
             addView(ui.card {
@@ -221,7 +232,7 @@ class MainActivity : Activity() {
 
     private val steps = listOf("자녀 폰 번호", "자녀 폰과 연결", "연결 확인")
 
-    internal fun onboardNumber() = Screen("자녀 폰과 연결", autoRefresh = false) {
+    internal fun onboardNumber(): Screen = Screen("자녀 폰과 연결", autoRefresh = false) {
         addView(ui.steps(0, steps))
         addView(ui.notice("자녀 폰의 전화번호를 넣어 주세요. 이 번호로 명령 문자를 보내고, 이 번호에서 온 답장만 읽습니다.", Tone.INFO, "📞"))
         val f = ui.field("자녀 폰 번호", "010-1234-5678", store.kidNumber, InputType.TYPE_CLASS_PHONE)
@@ -233,7 +244,7 @@ class MainActivity : Activity() {
         })
     }
 
-    internal fun onboardKey() = Screen("자녀 폰과 연결", autoRefresh = false) {
+    internal fun onboardKey(): Screen = Screen("자녀 폰과 연결", autoRefresh = false) {
         addView(ui.steps(1, steps))
         if (store.secret != null) {
             addView(ui.notice("자녀 폰과 연결할 키를 받았습니다.", Tone.SUCCESS, "✅"))
@@ -243,7 +254,8 @@ class MainActivity : Activity() {
         }
         addView(ui.card {
             addView(ui.heading("QR 코드로 연결 (권장)"))
-            addView(ui.body("1. 자녀 폰에서 KidGuard를 열고 '처음 설정'을 시작합니다.\n2. '보호자 휴대폰 연결' 단계에 QR이 나오면, 이 휴대폰의 기본 카메라로 찍습니다.\n3. 'KidGuard 보호자'로 열기를 누르고 저장합니다.").apply { setPadding(0, ui.dp(6), 0, 0) })
+            addView(ui.body("자녀 폰 KidGuard의 '보호자 휴대폰 연결' 화면(처음 설정 2단계, 또는 보호자 설정 → 보호자 연락처와 연결)에 나온 QR을 찍습니다.").apply { setPadding(0, ui.dp(6), 0, 0) })
+            addView(ui.button("📷  QR 찍기") { scanQr() })
         })
         addView(ui.card {
             addView(ui.heading("QR이 안 될 때: 키 직접 입력"))
@@ -257,15 +269,13 @@ class MainActivity : Activity() {
         })
     }
 
-    internal fun onboardConfirm() = Screen("자녀 폰과 연결", autoRefresh = false) {
+    internal fun onboardConfirm(): Screen = Screen("자녀 폰과 연결", autoRefresh = false) {
         addView(ui.steps(2, steps))
         addView(ui.notice("자녀 폰의 '보호자 앱에 보이는 6자리 코드' 칸에 아래 숫자를 넣고 '연결 확인'을 누르세요.", Tone.INFO, "🔢"))
         addCodeCard(this)
         addView(ui.notice("Google Authenticator 같은 OTP 앱으로도 같은 QR을 찍어 두면, 이 휴대폰을 쓸 수 없을 때 예비로 쓸 수 있습니다.", Tone.NEUTRAL, "💡"))
-        addView(ui.button("연결 완료") {
-            nav.home()
-            Dialogs.confirm(this@MainActivity, "연결 완료", "자녀 폰 설정을 마친 뒤 상태 확인 문자를 보내 볼까요?", "보내기") { send("STATUS") }
-        })
+        addView(ui.caption("자녀 폰에서 '연결 확인'을 누른 뒤 아래 버튼을 누르면, 문자가 실제로 오가는지 시험합니다.").apply { setPadding(ui.dp(4), ui.dp(12), 0, 0) })
+        addView(ui.button("연결 시험하기") { nav.setRoot(homeScreen()); startConnectionTest() })
     }
 
     /** 카메라로 QR을 찍어 otpauth:// 주소로 열렸을 때. */
@@ -273,20 +283,107 @@ class MainActivity : Activity() {
         val uri: Uri = intent?.data ?: return
         if (uri.scheme != "otpauth") return
         setIntent(Intent(this, MainActivity::class.java)) // 다시 열려도 반복하지 않게
-        val secret = uri.getQueryParameter("secret")?.let { Base32.decode(it) }?.takeIf { it.size >= 10 }
-            ?: return Dialogs.info(this, "QR을 읽지 못했습니다", "자녀 폰 KidGuard의 QR인지 확인해 주세요.")
-        Dialogs.confirm(this, "자녀 폰과 연결",
-            "자녀 폰의 연결 키를 저장할까요?" + if (store.secret != null) "\n지금 연결된 키는 바뀝니다." else "", "저장") {
+        saveScannedKey(uri.toString(), ask = true)
+    }
+
+    /** 앱 안 QR 스캐너 (Google 코드 스캐너). 없으면 키 직접 입력 안내. */
+    private fun scanQr() {
+        val options = com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions.Builder()
+            .setBarcodeFormats(com.google.mlkit.vision.barcode.common.Barcode.FORMAT_QR_CODE).build()
+        com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(this, options).startScan()
+            .addOnSuccessListener { code -> saveScannedKey(code.rawValue.orEmpty(), ask = false) }
+            .addOnFailureListener { e ->
+                Dialogs.info(this, "QR 스캐너를 열 수 없습니다",
+                    "Google Play 서비스가 없거나 스캐너를 처음 내려받는 중일 수 있습니다 (인터넷 필요). 잠시 뒤 다시 하거나, 휴대폰 기본 카메라로 찍거나, 아래 '키 직접 입력'을 쓰세요.\n\n(${e.message ?: e.javaClass.simpleName})")
+            }
+    }
+
+    /** QR 내용(otpauth://…)에서 연결 키를 꺼내 저장하고 다음 단계로. */
+    private fun saveScannedKey(text: String, ask: Boolean) {
+        val uri = runCatching { Uri.parse(text) }.getOrNull()
+        val secret = uri?.takeIf { it.scheme == "otpauth" }?.getQueryParameter("secret")?.let { Base32.decode(it) }?.takeIf { it.size >= 10 }
+            ?: return Dialogs.info(this, "KidGuard QR이 아닙니다", "자녀 폰 KidGuard의 '보호자 휴대폰 연결' 화면에 나온 QR을 찍어 주세요.")
+        val save = {
             store.secret = secret
             store.link = ParentLink.State()
-            if (store.kidNumber.isBlank()) { nav.setRoot(homeScreen()); nav.push(onboardNumber()) }
-            else { nav.setRoot(homeScreen()); nav.push(onboardConfirm()) }
+            nav.setRoot(homeScreen())
+            if (store.kidNumber.isBlank()) nav.push(onboardNumber()) else nav.push(onboardConfirm())
+            Dialogs.toast(this, "연결 키를 저장했습니다")
+        }
+        if (ask || store.secret != null) Dialogs.confirm(this, "자녀 폰과 연결",
+            "자녀 폰의 연결 키를 저장할까요?" + if (store.secret != null) "\n지금 연결된 키는 바뀝니다." else "", "저장") { save() }
+        else save()
+    }
+
+    // ================= 연결 시험 =================
+
+    internal var testStartedAt = 0L
+
+    /** 상태 확인 문자를 보내고 연결 시험 화면을 연다. */
+    private fun startConnectionTest() {
+        testStartedAt = System.currentTimeMillis()
+        send("STATUS")
+        nav.push(connectionTestScreen())
+    }
+
+    internal fun connectionTestScreen(): Screen = Screen(TEST_TITLE) {
+        val now = System.currentTimeMillis()
+        val elapsed = (now - testStartedAt) / 1000
+        val replies = store.log().filter { !it.outgoing && it.atMs >= testStartedAt }
+        val mismatches = replies.count { it.text.contains("코드가 맞지 않습니다") }
+        when {
+            testStartedAt > 0 && store.lastStatusAt >= testStartedAt -> {
+                addView(ui.hero("연결 성공", "자녀 폰과 문자가 오갑니다", Tone.SUCCESS, "✅"))
+                addView(ui.notice(ReplyParser.describeReply(store.lastStatusText), Tone.NEUTRAL, "📱"))
+                addView(ui.button("첫 화면으로") { nav.home() })
+            }
+            replies.any { it.text.contains("여러 번 틀려") } -> {
+                addView(ui.hero("잠시 후 다시 시험하세요", "코드를 여러 번 틀려 자녀 폰이 30분 동안 코드를 받지 않습니다", Tone.WARNING, "⏳"))
+                addView(ui.notice("연결 키가 다를 수 있습니다. 30분 뒤 다시 시험하고, 그래도 안 되면 다시 연결하세요.", Tone.NEUTRAL, "ℹ️"))
+                addView(ui.button("연결 다시 하기", ButtonStyle.SECONDARY) { nav.push(onboardKey()) })
+            }
+            mismatches >= 2 || (mismatches == 1 && elapsed > 90) -> {
+                addView(ui.hero("연결 키가 맞지 않습니다", "자녀 폰은 문자를 받았지만 코드가 다릅니다", Tone.DANGER, "🔑"))
+                addView(ui.card {
+                    addView(ui.heading("이렇게 해 보세요"))
+                    addView(ui.body("1. 자녀 폰: 보호자 설정 → 보호자 연락처와 연결 → '보호자 휴대폰 추가'(QR 보기). 처음 설정 중이라면 2단계의 QR\n" +
+                        "2. 이 앱: 연결 다시 하기 → QR 찍기\n3. 다시 시험").apply { setPadding(0, ui.dp(6), 0, 0) })
+                })
+                addView(ui.button("연결 다시 하기") { nav.push(onboardKey()) })
+            }
+            elapsed >= 150 -> {
+                addView(ui.hero("자녀 폰이 답하지 않습니다", "2분 넘게 답장이 없습니다", Tone.WARNING, "📭"))
+                addView(ui.card {
+                    addView(ui.heading("차례로 확인해 주세요"))
+                    addView(ui.body(
+                        "1. 자녀 폰 메시지 앱에 'KG …' 문자가 왔나요? 안 왔다면 이 앱의 자녀 폰 번호(${store.kidNumber})와 이 휴대폰의 문자 권한을 확인하세요.\n" +
+                        "2. 자녀 폰 KidGuard 첫 화면에 '문자 권한이 필요합니다'나 '관리 권한이 없습니다' 카드가 있나요? 있다면 안내대로 해 주세요.\n" +
+                        "3. 자녀 폰에서 '연결 확인'까지 마쳤나요?\n" +
+                        "4. 자녀 폰에 넣은 보호자 번호가 이 휴대폰 번호인가요? (자녀 폰 보호자 설정 → 보호자 연락처와 연결)\n" +
+                        "5. 자녀 폰의 보호자 설정 → '받은 명령 기록'에서 문자가 어떻게 처리됐는지 볼 수 있습니다.",
+                    ).apply { setPadding(0, ui.dp(6), 0, 0) })
+                })
+                addView(ui.buttons(
+                    ui.button("다시 시험") { nav.back(); startConnectionTest() },
+                    ui.button("연결 설정", ButtonStyle.SECONDARY) { nav.push(connectionScreen()) },
+                ))
+            }
+            else -> {
+                addView(ui.hero("연결 시험 중…", "자녀 폰의 답장을 기다리고 있습니다 (${elapsed}초)", Tone.INFO, "📡"))
+                addView(ui.listCard(listOf(
+                    ui.row("상태 확인 문자 보냄", store.kidNumber, "✓", "📤", Tone.SUCCESS, Tone.SUCCESS.fg),
+                    ui.row("자녀 폰 답장", if (replies.isEmpty()) "보통 10초~1분 걸립니다" else ReplyParser.describeReply(replies.last().text),
+                        if (replies.isEmpty()) "기다리는 중" else "받음", "📥", Tone.INFO),
+                )))
+                addView(ui.caption("2분 안에 답이 없으면 확인할 점을 알려 드립니다.").apply { setPadding(ui.dp(4), ui.dp(12), 0, 0) })
+            }
         }
     }
 
+
     // ================= 사용 시간 규칙 =================
 
-    internal fun rulesScreen() = Screen("사용 시간 규칙", "잠금 시간, 인터넷 차단, 앱 사용 시간") {
+    internal fun rulesScreen(): Screen = Screen("사용 시간 규칙", "잠금 시간, 인터넷 차단, 앱 사용 시간") {
         val saved = store.reply("RULES")
         if (saved == null) {
             addView(ui.notice("규칙은 자녀 폰에 저장됩니다. 먼저 자녀 폰에서 목록을 받아 오세요.", Tone.INFO, "ℹ️"))
@@ -303,7 +400,7 @@ class MainActivity : Activity() {
         addView(ui.button("목록 새로 받기", ButtonStyle.SECONDARY) { send("RULES") })
     }
 
-    internal fun ruleEditorScreen() = Screen("규칙 추가", autoRefresh = false) {
+    internal fun ruleEditorScreen(): Screen = Screen("규칙 추가", autoRefresh = false) {
         if (store.apps.isEmpty()) addView(ui.notice("앱 규칙을 만들려면 자녀 폰의 앱 목록이 필요합니다. 앱 고르기를 누르면 받아 옵니다.", Tone.NEUTRAL, "📱"))
         RuleEditor(ui, apps = { store.apps.sortedBy { it.first } }, onLoadApps = { send("APPLIST") }) { line, desc ->
             send("RULE ADD $line")
@@ -314,7 +411,7 @@ class MainActivity : Activity() {
 
     // ================= 허용 사이트 =================
 
-    internal fun sitesScreen() = Screen("허용 사이트", "보호 중에도 열리는 사이트") {
+    internal fun sitesScreen(): Screen = Screen("허용 사이트", "보호 중에도 열리는 사이트") {
         addView(ui.notice("보호 중에는 허용한 사이트만 열립니다. www., m. 같은 하위 주소도 함께 열립니다.", Tone.NEUTRAL, "ℹ️"))
         val saved = store.reply("SITES")
         if (saved == null) addView(ui.notice("아직 목록을 받지 않았습니다. '목록 새로 받기'를 눌러 주세요.", Tone.INFO))
@@ -348,7 +445,7 @@ class MainActivity : Activity() {
 
     // ================= 금융·결제 앱 =================
 
-    internal fun appsScreen() = Screen("금융·결제 앱", "은행 앱, 삼성페이가 동작하게 하기") {
+    internal fun appsScreen(): Screen = Screen("금융·결제 앱", "은행 앱, 삼성페이가 동작하게 하기") {
         addView(ui.notice("은행·결제 앱은 사이트 필터 때문에 연결이 안 될 수 있습니다. 고른 앱은 필터 없이 인터넷을 씁니다. 사용 시간 규칙은 그대로 적용됩니다.", Tone.NEUTRAL, "ℹ️"))
         val saved = store.reply("EXEMPTS")
         if (saved == null) addView(ui.notice("아직 목록을 받지 않았습니다. '목록 새로 받기'를 눌러 주세요.", Tone.INFO))
@@ -387,7 +484,7 @@ class MainActivity : Activity() {
 
     // ================= 보호 잠시 끄기 =================
 
-    internal fun suspendScreen() = Screen("보호 잠시 끄기") {
+    internal fun suspendScreen(): Screen = Screen("보호 잠시 끄기") {
         val st = store.lastStatus
         if (st?.suspended != null) addView(ui.hero("보호 일시 해제 중", st.suspended, Tone.WARNING, "⏸️"))
         addView(ui.notice("잠시 끄면 자녀 폰의 사이트 필터, 사용 시간 규칙, 설정 제한이 꺼집니다. 관리 권한과 앱 삭제·초기화 차단, 문자 명령은 그대로 유지되어 언제든 다시 켤 수 있습니다.", Tone.NEUTRAL, "ℹ️"))
@@ -403,7 +500,7 @@ class MainActivity : Activity() {
 
     // ================= 매일 상태 보고 =================
 
-    internal fun reportScreen() = Screen("매일 상태 보고") {
+    internal fun reportScreen(): Screen = Screen("매일 상태 보고") {
         addView(ui.notice("자녀 폰이 정한 시각에 이 휴대폰으로 상태 문자를 보냅니다. 보고가 오지 않으면 전원이 꺼졌거나 초기화됐을 수 있습니다.", Tone.NEUTRAL, "ℹ️"))
         pendingOrLastReply(this)
         addView(ui.listCard(listOf(
@@ -417,7 +514,7 @@ class MainActivity : Activity() {
 
     // ================= 비상 마스터키 =================
 
-    internal fun masterScreen() = Screen("비상 마스터키", "이 휴대폰을 쓸 수 없을 때 쓰는 1회용 코드") {
+    internal fun masterScreen(): Screen = Screen("비상 마스터키", "이 휴대폰을 쓸 수 없을 때 쓰는 1회용 코드") {
         addView(ui.card {
             addView(ui.heading("쓰는 법"))
             addView(ui.body("• 빌린 휴대폰에서 자녀 폰으로 'KG 비상코드' 문자 → 15분 동안 문자로 관리\n• 자녀에게 코드 하나를 불러 주고 자녀 폰 화면(잠금 화면 포함)에 넣게 하기 → 정한 시간 동안만 해제\n각 코드는 한 번만 쓸 수 있고, 쓰면 이 휴대폰으로 알림이 옵니다.").apply { setPadding(0, ui.dp(6), 0, 0) })
@@ -447,7 +544,7 @@ class MainActivity : Activity() {
 
     private fun tickOnce() { handler.removeCallbacksAndMessages(null); tick() }
 
-    internal fun codeScreen() = Screen("자녀 폰 화면용 코드", autoRefresh = false) {
+    internal fun codeScreen(): Screen = Screen("자녀 폰 화면용 코드", autoRefresh = false) {
         addView(ui.notice("자녀 폰에서 '보호자 설정'을 열 때 이 숫자를 넣습니다. 30초마다 바뀌고, 한 번 쓴 숫자는 다시 쓸 수 없습니다.", Tone.NEUTRAL, "ℹ️"))
         addCodeCard(this)
         addView(ui.caption("자녀가 보는 앞에서 넣어도 괜찮습니다. 곧 쓸 수 없는 숫자가 됩니다.").apply { gravity = Gravity.CENTER; setPadding(0, ui.dp(12), 0, 0) })
@@ -455,7 +552,7 @@ class MainActivity : Activity() {
 
     // ================= 주고받은 문자 =================
 
-    internal fun historyScreen() = Screen("주고받은 문자") {
+    internal fun historyScreen(): Screen = Screen("주고받은 문자") {
         val log = store.log().reversed()
         if (log.isEmpty()) { addView(ui.notice("아직 없습니다.", Tone.NEUTRAL)); return@Screen }
         val fmt = SimpleDateFormat("M/d HH:mm", Locale.KOREA)
@@ -475,7 +572,7 @@ class MainActivity : Activity() {
 
     // ================= 연결 설정 =================
 
-    internal fun connectionScreen() = Screen("연결 설정") {
+    internal fun connectionScreen(): Screen = Screen("연결 설정") {
         addView(ui.listCard(listOf(
             ui.row("자녀 폰 번호", store.kidNumber, "바꾸기", "📞", Tone.INFO, Palette.PRIMARY) {
                 Dialogs.input(this@MainActivity, "자녀 폰 번호", null, "010-1234-5678", store.kidNumber, InputType.TYPE_CLASS_PHONE, "저장") { v ->
@@ -483,8 +580,9 @@ class MainActivity : Activity() {
                     else { store.kidNumber = v; nav.refresh() }
                 }
             },
-            ui.row("연결 다시 하기", "자녀 폰에서 '보호자 앱 다시 연결'을 했을 때", null, "🔁") {
-                Dialogs.confirm(this@MainActivity, "연결 다시 하기", "지금 연결을 지우고 새 QR(또는 키)로 다시 연결합니다.", "다시 연결") {
+            ui.row("연결 시험", "문자가 실제로 오가는지 확인", null, "📡") { startConnectionTest() },
+            ui.row("연결 다시 하기", "자녀 폰의 새 QR로 다시 연결 (앱 재설치, 새 키)", null, "🔁") {
+                Dialogs.confirm(this@MainActivity, "연결 다시 하기", "지금 연결을 지우고 자녀 폰의 QR로 다시 연결합니다.", "다시 연결") {
                     store.secret = null; store.link = ParentLink.State(); nav.push(onboardKey())
                 }
             },
@@ -494,7 +592,7 @@ class MainActivity : Activity() {
 
     // ================= 직접 명령 =================
 
-    internal fun advancedScreen() = Screen("직접 명령 (고급)", autoRefresh = false) {
+    internal fun advancedScreen(): Screen = Screen("직접 명령 (고급)", autoRefresh = false) {
         addView(ui.notice("문자 명령을 직접 보냅니다. 'KG'와 코드는 앱이 붙입니다. 예: OPEN 10, RULES, HELP", Tone.NEUTRAL, "⌨️"))
         val f = ui.field("명령", "HELP")
         addView(f.view)
@@ -542,5 +640,6 @@ class MainActivity : Activity() {
     companion object {
         private const val REQ_AUTH = 1
         private const val REQ_SMS = 2
+        private const val TEST_TITLE = "연결 시험"
     }
 }

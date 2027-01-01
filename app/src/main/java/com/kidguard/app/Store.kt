@@ -144,6 +144,31 @@ class Store private constructor(private val prefs: SharedPreferences) {
     var suspendUntil by long(K_SUSPEND_UNTIL)
     fun isSuspended(now: Long = System.currentTimeMillis()) = suspendUntil > now
 
+    // --- 보호자 연결 복구 (연결 키 분실) ---
+    /** 복구로 새로 연결할 수 있게 되는 시각(ms). 0 이면 요청 없음. */
+    var recoveryReadyAt by long(K_RECOVERY_READY)
+    /** 복구 창이 닫히는 시각(ms). */
+    var recoveryUntil by long(K_RECOVERY_UNTIL)
+
+    // --- 받은 명령 기록 (KG 문자만, 코드는 가려서) ---
+    data class CommandEntry(val atMs: Long, val from: String, val text: String, val result: String, val ok: Boolean)
+
+    fun commandLog(): List<CommandEntry> {
+        val arr = org.json.JSONArray(prefs.getString(K_CMD_LOG, "[]"))
+        return List(arr.length()) { i ->
+            arr.getJSONObject(i).let { CommandEntry(it.getLong("t"), it.getString("f"), it.getString("x"), it.getString("r"), it.getBoolean("ok")) }
+        }
+    }
+
+    @Synchronized
+    fun addCommandLog(e: CommandEntry) {
+        val arr = org.json.JSONArray()
+        (commandLog() + e).takeLast(50).forEach {
+            arr.put(org.json.JSONObject().put("t", it.atMs).put("f", it.from).put("x", it.text).put("r", it.result).put("ok", it.ok))
+        }
+        prefs.edit().putString(K_CMD_LOG, arr.toString()).apply()
+    }
+
     /** 계정 추가 허용이 끝나는 시각(ms). 삼성페이용 삼성 계정 등록 때만 잠시 연다. */
     var accountsUntil by long(K_ACCOUNTS_UNTIL)
 
@@ -231,6 +256,9 @@ class Store private constructor(private val prefs: SharedPreferences) {
         private const val K_EXEMPT = "exempt_apps"
         private const val K_ACCOUNTS_UNTIL = "accounts_until"
         private const val K_SUSPEND_UNTIL = "suspend_until"
+        private const val K_RECOVERY_READY = "recovery_ready"
+        private const val K_RECOVERY_UNTIL = "recovery_until"
+        private const val K_CMD_LOG = "command_log"
         const val SUSPEND_FOREVER = Long.MAX_VALUE
         private const val K_MAIL_TO = "mail_to"
         private const val K_SMTP_USER = "smtp_user"

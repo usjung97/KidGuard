@@ -73,6 +73,7 @@ class BootReceiver : BroadcastReceiver() {
             StatusReport.scheduleDaily(context)
             PolicyManager(context).closeAccountsIfExpired()
             PolicyManager(context).resumeIfExpired()
+            Recovery.reschedule(context)
         }
     }
 }

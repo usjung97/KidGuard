@@ -56,7 +56,11 @@ class PolicyManager(private val context: Context) {
 
     /** 정책을 하나씩 적용하고 결과를 사람이 읽을 수 있게 돌려준다. */
     fun applyBaseline(): List<String> {
-        if (!isDeviceOwner) return listOf("✗ Device Owner가 아님: README의 1단계를 먼저 하세요")
+        if (!isDeviceOwner) return listOf(
+            "✗ 관리 권한(Device Owner)이 없어 보호를 시작할 수 없습니다",
+            "첫 화면의 '관리 권한 등록 방법'을 따라 PC에서 등록한 뒤 다시 눌러 주세요.",
+            "가장 흔한 원인: 휴대폰에 Google·삼성 계정이나 앱 계정이 남아 있음",
+        )
         val log = mutableListOf<String>()
         // 정책 적용은 곧 "다시 켜기"이기도 하다: 일시 해제 중이면 끝낸다.
         if (Store.get(context).isSuspended()) log += "- 일시 해제를 끝내고 보호 기능을 다시 켭니다"

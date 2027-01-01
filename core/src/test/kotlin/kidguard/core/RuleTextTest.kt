@@ -87,6 +87,10 @@ class RuleTextTest {
         assertEquals("관리 모드 열기", c("KG 123456"))
         assertEquals("비상 코드로 관리 모드 열기", c("KG ABCDE-FGHJK"))
         assertEquals("상태 확인", c("KG STATUS"))
+        assertEquals("연결 복구 취소", c("KG RECOVER CANCEL"))
+        assertEquals("상태 확인", c("KG ●●●●●● STATUS"))
+        assertEquals("비상 코드로 관리 모드 열기", c("KG ●●●●●-●●●●●"))
+        assertEquals("연결 복구 요청: 접수", ReplyParser.describeReply("[KidGuard] RECOVER: 접수"))
         assertEquals("인터넷 열기: OK 30분", ReplyParser.describeReply("[KidGuard] OPEN: OK 30분"))
         assertEquals("상태: 제한 없음 · 필터 켜짐 · 비상 코드 7개 · 자녀 폰 시각 16:05",
             ReplyParser.describeReply("[KidGuard] STATUS: [KidGuard] 폰시각 16:05 | DO=예 | VPN=켜짐 | 마스터키 7개 | 지금: 제한 없음"))

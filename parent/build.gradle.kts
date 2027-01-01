@@ -60,4 +60,6 @@ dependencies {
     testImplementation("androidx.test:core:1.6.1")
     implementation(project(":core"))
     implementation(project(":ui"))
+    // 앱 안에서 QR 찍기 (Google 코드 스캐너: 카메라 권한 없이 Google Play 서비스가 스캔 화면을 띄움)
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
 }

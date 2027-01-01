@@ -91,6 +91,11 @@
             android:exported="false" />
 
         <receiver
+            android:name=".Recovery$Receiver"
+            android:directBootAware="true"
+            android:exported="false" />
+
+        <receiver
             android:name=".SuspendTimer$Receiver"
             android:directBootAware="true"
             android:exported="false" />

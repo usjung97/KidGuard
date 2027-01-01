@@ -20,6 +20,7 @@ import com.kidguard.ui.Dialogs
 import com.kidguard.ui.Navigator
 import com.kidguard.ui.Navigator.Screen
 import com.kidguard.ui.Palette
+import com.kidguard.ui.PermissionHelp
 import com.kidguard.ui.RuleEditor
 import com.kidguard.ui.Tone
 import com.kidguard.ui.Ui
@@ -63,8 +64,15 @@ class MainActivity : Activity() {
         ui = Ui(this)
         nav = Navigator(this, ui)
         nav.onNavigate = { if (guardianOpen) bumpGuardianTimer() }
+        // 연결 키(QR)와 비상 코드가 화면에 나오므로 화면 캡처·최근 앱 미리보기를 막는다.
+        window.setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE, android.view.WindowManager.LayoutParams.FLAG_SECURE)
         setContentView(nav.root)
         nav.setRoot(homeScreen())
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        nav.refresh(force = true)
     }
 
     @Deprecated("Deprecated in Java")
@@ -95,9 +103,11 @@ class MainActivity : Activity() {
 
     // ================= 첫 화면 =================
 
-    internal fun homeScreen() = Screen("KidGuard", "이 휴대폰은 보호자가 관리합니다") {
+    internal fun homeScreen(): Screen = Screen("KidGuard", "이 휴대폰은 보호자가 관리합니다") {
         val s = state()
         addView(ui.hero(s.title, s.subtitle, s.tone, s.emoji))
+        addSetupWarnings(this)
+        addRecoveryStatus(this)
 
         if (!store.isConfigured) {
             addView(ui.card {
@@ -114,6 +124,7 @@ class MainActivity : Activity() {
             addView(ui.fact("사용 시간", store.lastDecisionText.ifEmpty { "제한 없음" }))
             addView(ui.fact("규칙", "${RuleBook.rules(store.rulesText).size}개"))
             addView(ui.fact("보호자", "${store.parentNumbers.size}명 연결됨"))
+            addView(ui.fact("보호자 문자", lastCommandText()))
         })
 
         addView(ui.sectionLabel("보호자"))
@@ -128,11 +139,46 @@ class MainActivity : Activity() {
 
     data class State(val title: String, val subtitle: String, val tone: Tone, val emoji: String, val short: String)
 
+    /** 관리 권한·문자 권한이 없으면 첫 화면 위쪽에 안내 카드. */
+    private fun addSetupWarnings(target: LinearLayout) {
+        if (!policy.isDeviceOwner) target.addView(ui.card {
+            background = ui.rounded(Tone.DANGER.bg, 16)
+            addView(ui.text("🛠️  관리 권한이 없습니다", 17f, Tone.DANGER.fg, bold = true))
+            addView(ui.body("PC에서 한 번 등록해야 보호 기능을 쓸 수 있습니다. 휴대폰에 계정이 남아 있으면 등록이 실패합니다.").apply { setPadding(0, ui.dp(6), 0, 0) })
+            addView(ui.button("관리 권한 등록 방법") { nav.push(ownerGuideScreen()) })
+        })
+        if (PermissionHelp.smsMissing(this@MainActivity)) target.addView(PermissionHelp.card(ui, this@MainActivity,
+            "보호자의 명령 문자를 받고 답장하려면 필요합니다. 관리 권한을 등록하고 '보호 시작'을 누르면 자동으로 허용됩니다.", REQ_SMS) { openExternal(it) })
+    }
+
+    /** 마지막으로 받은 보호자 명령 문자 (연결 문제를 찾을 때). */
+    private fun lastCommandText(): String {
+        val e = store.commandLog().lastOrNull() ?: return "아직 없음"
+        val ago = (System.currentTimeMillis() - e.atMs) / 60_000
+        val whenText = when { ago < 1 -> "방금"; ago < 60 -> "${ago}분 전"; ago < 1440 -> "${ago / 60}시간 전"; else -> "${ago / 1440}일 전" }
+        return "$whenText · ${if (e.ok) "처리함" else e.result.substringBefore(':').ifEmpty { "처리 못함" }}"
+    }
+
+    /** 보호자 연결 복구 상태 (요청됨 / 가능). */
+    private fun addRecoveryStatus(target: LinearLayout) {
+        when (Recovery.phase(this)) {
+            Recovery.Phase.NONE -> Unit
+            Recovery.Phase.WAITING -> target.addView(ui.notice(
+                "보호자 연결 복구가 요청되었습니다. ${Recovery.readyText(this)}부터 새 보호자 앱을 연결할 수 있습니다. 보호자에게 알렸습니다.", Tone.WARNING, "⏳"))
+            Recovery.Phase.READY -> target.addView(ui.card {
+                background = ui.rounded(Tone.WARNING.bg, 16)
+                addView(ui.text("🔁  보호자 연결 복구", 17f, Tone.WARNING.fg, bold = true))
+                addView(ui.body("${Recovery.untilText(this@MainActivity)}까지 보호자 코드 없이 새 보호자 앱을 연결할 수 있습니다. 보호자가 직접 해 주세요.").apply { setPadding(0, ui.dp(6), 0, 0) })
+                addView(ui.button("새 보호자 앱 연결") { store.pendingSecret = Totp.newSecret(); nav.push(setupLink(first = false, recovery = true)) })
+            })
+        }
+    }
+
     fun state(): State {
         val now = System.currentTimeMillis()
         return when {
             !store.isConfigured -> State("처음 설정이 필요합니다", "보호자가 직접 설정해 주세요", Tone.INFO, "👋", "설정 전")
-            !policy.isDeviceOwner -> State("보호 꺼짐", "관리 권한이 없습니다. 설치 안내대로 등록해 주세요", Tone.NEUTRAL, "⚪", "꺼짐")
+            !policy.isDeviceOwner -> State("보호 꺼짐", "아래 안내대로 설정을 마쳐 주세요", Tone.NEUTRAL, "⚪", "꺼짐")
             store.isSuspended(now) -> State("보호 일시 해제 중", if (store.suspendUntil == Store.SUSPEND_FOREVER) "보호자가 다시 켤 때까지" else "${suspendText()} · 그때 자동으로 켜집니다", Tone.WARNING, "⏸️", "일시 해제")
             store.deviceLocked -> State("지금은 사용 제한 시간", store.lastDecisionText, Tone.WARNING, "🔒", "보호 중")
             store.isOpen(now) -> State("보호 중 · 인터넷 전체 허용", "${minutesLeft(store.openUntil)}분 남음", Tone.INFO, "🌐", "보호 중")
@@ -184,7 +230,7 @@ class MainActivity : Activity() {
 
     private val steps = listOf("보호자 연락처", "보호자 휴대폰 연결", "비상 마스터키", "보호 시작")
 
-    internal fun setupContacts() = Screen("처음 설정", autoRefresh = false) {
+    internal fun setupContacts(): Screen = Screen("처음 설정", autoRefresh = false) {
         addView(ui.steps(0, steps))
         addView(ui.notice("보호자 휴대폰 번호를 넣어 주세요. 이 번호에서 온 문자로만 이 휴대폰을 제어할 수 있고, 매일 상태 보고도 이 번호로 갑니다.", Tone.INFO, "📞"))
         val f = ui.field("보호자 휴대폰 번호", "010-1234-5678", store.parentNumbers.joinToString(", "), InputType.TYPE_CLASS_PHONE,
@@ -208,10 +254,12 @@ class MainActivity : Activity() {
     }
 
     /** 보호자 휴대폰 연결 (처음 설정 2단계, 또는 보호자 앱 다시 연결). */
-    internal fun setupLink(first: Boolean) = Screen(if (first) "처음 설정" else "보호자 앱 다시 연결", autoRefresh = false) {
+    internal fun setupLink(first: Boolean, recovery: Boolean = false): Screen = Screen(
+        when { first -> "처음 설정"; recovery -> "보호자 연결 복구"; else -> "보호자 앱 다시 연결 (새 키)" }, autoRefresh = false,
+    ) {
         if (first) addView(ui.steps(1, steps))
         val secret = store.pendingSecret ?: Totp.newSecret().also { store.pendingSecret = it }
-        addView(ui.notice("보호자 휴대폰에 'KidGuard 보호자' 앱을 설치하고, 보호자 휴대폰 카메라로 아래 QR을 찍어 그 앱으로 여세요.", Tone.INFO, "📷"))
+        addView(ui.notice("보호자 휴대폰의 'KidGuard 보호자' 앱에서 'QR 찍기'를 눌러 아래 QR을 찍으세요. (휴대폰 기본 카메라로 찍어 그 앱으로 열어도 됩니다)", Tone.INFO, "📷"))
         addView(ui.card {
             gravity = Gravity.CENTER_HORIZONTAL
             addView(ImageView(this@MainActivity).apply { setImageBitmap(qr(Totp.uri(secret, "자녀 폰"), 640)); adjustViewBounds = true },
@@ -234,18 +282,26 @@ class MainActivity : Activity() {
                         val (codes, book) = MasterCodes.generate(); store.master = book; shownCodes = codes
                         nav.push(setupMaster())
                     } else {
-                        nav.back()
-                        Dialogs.result(this@MainActivity, "보호자 앱 다시 연결", listOf("✓ 새 보호자 앱과 연결했습니다", "이전 보호자 앱(또는 OTP 앱)의 코드는 이제 쓸 수 없습니다."))
+                        if (recovery) { Recovery.completed(this@MainActivity); nav.home() } else nav.back()
+                        Dialogs.result(this@MainActivity, if (recovery) "보호자 연결 복구" else "보호자 앱 다시 연결",
+                            listOf("✓ 새 보호자 앱과 연결했습니다", "이전 보호자 앱(또는 OTP 앱)의 코드는 이제 쓸 수 없습니다.",
+                                "보호자 앱에서 '연결 시험'으로 문자가 오가는지 확인하세요."))
                     }
                 }
                 Store.CodeResult.WRONG -> Dialogs.info(this@MainActivity, "코드가 맞지 않습니다", "QR을 찍은 보호자 앱에 지금 보이는 숫자를 넣어 주세요. 숫자는 30초마다 바뀝니다.")
                 Store.CodeResult.LOCKED_OUT -> Dialogs.info(this@MainActivity, "잠시 후 다시 시도하세요", "여러 번 틀려 30분 동안 입력할 수 없습니다.")
             }
         })
-        if (!first) addView(ui.caption("확인하기 전까지는 지금 쓰는 보호자 앱이 그대로 동작합니다.").apply { setPadding(ui.dp(4), ui.dp(10), 0, 0) })
+        addView(ui.button("새 QR 만들기", ButtonStyle.TEXT) {
+            Dialogs.confirm(this@MainActivity, "새 QR 만들기", "보호자 앱에 키를 잘못 저장했거나 다시 하고 싶을 때 씁니다. 보호자 앱에서 새 QR을 다시 찍어야 합니다.", "만들기") {
+                store.pendingSecret = Totp.newSecret()
+                nav.replace(setupLink(first, recovery))
+            }
+        })
+        if (!first && !recovery) addView(ui.caption("확인하기 전까지는 지금 쓰는 보호자 앱이 그대로 동작합니다.").apply { setPadding(ui.dp(4), ui.dp(10), 0, 0) })
     }
 
-    internal fun setupMaster() = Screen("처음 설정", autoRefresh = false) {
+    internal fun setupMaster(): Screen = Screen("처음 설정", autoRefresh = false) {
         addView(ui.steps(2, steps))
         addView(ui.notice("보호자 휴대폰을 잃어버리거나 쓸 수 없을 때 쓰는 1회용 비상 코드입니다. 지금만 보이니 종이에 적어 자녀가 볼 수 없는 곳에 두세요.", Tone.WARNING, "🗝️"))
         addCodes(this)
@@ -269,13 +325,19 @@ class MainActivity : Activity() {
         addView(next)
     }
 
-    internal fun setupStart() = Screen("처음 설정") {
+    internal fun setupStart(): Screen = Screen("처음 설정") {
         addView(ui.steps(3, steps))
         addView(ui.notice("아래 항목을 확인한 뒤 '보호 시작'을 누르세요. 결과가 팝업으로 나옵니다.", Tone.INFO, "✅"))
         val usage = UsageReader.hasAccess(this@MainActivity)
+        val owner = policy.isDeviceOwner
+        val sms = !PermissionHelp.smsMissing(this@MainActivity)
         addView(ui.listCard(listOf(
-            ui.row("관리 권한", if (policy.isDeviceOwner) "보호 기능을 쓰는 데 필요합니다" else "설치 안내의 adb 등록을 먼저 해 주세요", if (policy.isDeviceOwner) "확인됨" else "없음", "🛠️",
-                if (policy.isDeviceOwner) Tone.SUCCESS else Tone.DANGER, if (policy.isDeviceOwner) Tone.SUCCESS.fg else Tone.DANGER.fg),
+            ui.row("관리 권한", if (owner) "보호 기능을 쓰는 데 필요합니다" else "눌러서 PC 등록 방법 보기", if (owner) "확인됨" else "없음", "🛠️",
+                if (owner) Tone.SUCCESS else Tone.DANGER, if (owner) Tone.SUCCESS.fg else Tone.DANGER.fg) { if (!owner) nav.push(ownerGuideScreen()) },
+            ui.row("문자 권한", if (sms) "보호자 명령을 받고 답장하는 데 필요" else if (owner) "보호 시작을 누르면 자동으로 허용됩니다" else "눌러서 허용하기",
+                if (sms) "있음" else "없음", "💬", if (sms) Tone.SUCCESS else Tone.WARNING, if (sms) Tone.SUCCESS.fg else Tone.WARNING.fg) {
+                if (!sms) PermissionHelp.request(this@MainActivity, REQ_SMS)
+            },
             ui.row("사용 시간 측정 권한", if (usage) "앱 하루 사용 시간 규칙에 필요" else "눌러서 KidGuard를 켜 주세요", if (usage) "있음" else "없음", "📊",
                 if (usage) Tone.SUCCESS else Tone.WARNING, if (usage) Tone.SUCCESS.fg else Tone.WARNING.fg) {
                 openExternal(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
@@ -284,13 +346,13 @@ class MainActivity : Activity() {
         addView(ui.button("보호 시작") {
             val log = policy.applyBaseline()
             Dialogs.result(this@MainActivity, "보호 시작", log)
-            if (log.none { it.startsWith("✗ Device Owner") }) nav.home()
+            if (log.none { it.startsWith("✗ 관리 권한") }) nav.home()
         })
     }
 
     // ================= 보호자 설정 메뉴 =================
 
-    internal fun guardianMenu() = Screen("보호자 설정", "10분 동안 열려 있습니다") {
+    internal fun guardianMenu(): Screen = Screen("보호자 설정", "10분 동안 열려 있습니다") {
         val s = state()
         addView(ui.sectionLabel("보호"))
         addView(ui.listCard(listOf(
@@ -311,6 +373,7 @@ class MainActivity : Activity() {
         )))
         addView(ui.sectionLabel("기타"))
         addView(ui.listCard(listOf(
+            ui.row("받은 명령 기록", "보호자 문자가 왔는지, 어떻게 처리됐는지", "${store.commandLog().size}건", "📜", Tone.NEUTRAL) { guarded { commandLogScreen() } },
             ui.row("고급 설정", "VPN 락다운, 권한, 시험용 기능", null, "⚙️", Tone.NEUTRAL) { guarded { advancedScreen() } },
         )))
         addView(ui.button("보호자 설정 닫기", ButtonStyle.SECONDARY) { closeGuardian("보호자 설정을 닫았습니다") })
@@ -320,7 +383,7 @@ class MainActivity : Activity() {
 
     // ---------- 보호 상태 ----------
 
-    internal fun protectionScreen() = Screen("보호 상태") {
+    internal fun protectionScreen(): Screen = Screen("보호 상태") {
         val s = state()
         addView(ui.hero(s.title, s.subtitle, s.tone, s.emoji))
         addView(ui.card {
@@ -348,7 +411,7 @@ class MainActivity : Activity() {
 
     private fun appLabel(pkg: String) = Apps.label(this, pkg).takeIf { it != "설치 안 됨" } ?: pkg
 
-    internal fun rulesScreen() = Screen("사용 시간 규칙", "잠금 시간, 인터넷 차단, 앱 사용 시간") {
+    internal fun rulesScreen(): Screen = Screen("사용 시간 규칙", "잠금 시간, 인터넷 차단, 앱 사용 시간") {
         addView(ui.notice("규칙은 바로 적용되고, 여러 개를 함께 쓸 수 있습니다. 지우려면 규칙을 누르세요.", Tone.NEUTRAL, "ℹ️"))
         addView(ui.sectionLabel("지금 규칙"))
         addView(ui.ruleList(RuleBook.rules(store.rulesText), ::appLabel) { n, desc ->
@@ -362,7 +425,7 @@ class MainActivity : Activity() {
         addView(ui.button("규칙 추가") { nav.push(ruleEditorScreen()) })
     }
 
-    internal fun ruleEditorScreen() = Screen("규칙 추가", autoRefresh = false) {
+    internal fun ruleEditorScreen(): Screen = Screen("규칙 추가", autoRefresh = false) {
         RuleEditor(ui, apps = { Apps.launchable(this@MainActivity) }) { line, desc ->
             store.rulesText = RuleBook.add(store.rulesText, line)
             val d = TimeLimits.enforce(this@MainActivity)
@@ -374,7 +437,7 @@ class MainActivity : Activity() {
 
     // ---------- 허용 사이트 ----------
 
-    internal fun sitesScreen() = Screen("허용 사이트", "보호 중에도 열리는 사이트") {
+    internal fun sitesScreen(): Screen = Screen("허용 사이트", "보호 중에도 열리는 사이트") {
         addView(ui.notice("보호 중에는 여기 있는 사이트만 열립니다. www., m. 같은 하위 주소도 함께 열립니다.", Tone.NEUTRAL, "ℹ️"))
         val sites = store.allowlist().all.toList()
         addView(ui.sectionLabel("허용한 사이트 ${sites.size}개"))
@@ -408,7 +471,7 @@ class MainActivity : Activity() {
 
     // ---------- 금융·결제 앱 ----------
 
-    internal fun appsScreen() = Screen("금융·결제 앱", "은행 앱, 삼성페이가 동작하게 하기") {
+    internal fun appsScreen(): Screen = Screen("금융·결제 앱", "은행 앱, 삼성페이가 동작하게 하기") {
         addView(ui.notice("은행·결제 앱은 사이트 필터 때문에 연결이 안 될 수 있습니다. 여기서 고른 앱은 필터 없이 인터넷을 씁니다. 사용 시간 규칙은 그대로 적용됩니다.", Tone.NEUTRAL, "ℹ️"))
         val exempt = store.exemptApps.toList()
         addView(ui.sectionLabel("필터 없이 쓰는 앱 ${exempt.size}개"))
@@ -444,7 +507,7 @@ class MainActivity : Activity() {
 
     // ---------- 매일 상태 보고 ----------
 
-    internal fun reportScreen() = Screen("매일 상태 보고", "보호자에게 매일 문자로 상태 알림") {
+    internal fun reportScreen(): Screen = Screen("매일 상태 보고", "보호자에게 매일 문자로 상태 알림") {
         addView(ui.notice("정한 시각에 보호자 번호로 상태 문자를 보냅니다. 보고가 오지 않으면 휴대폰이 꺼졌거나 초기화됐을 수 있습니다.", Tone.NEUTRAL, "ℹ️"))
         val on = store.reportMinute >= 0
         addView(ui.listCard(listOf(
@@ -468,7 +531,7 @@ class MainActivity : Activity() {
 
     // ---------- 보호자 연락처와 연결 ----------
 
-    internal fun connectionScreen() = Screen("보호자 연락처와 연결") {
+    internal fun connectionScreen(): Screen = Screen("보호자 연락처와 연결") {
         addView(ui.listCard(listOf(
             ui.row("보호자 번호", store.parentNumbers.joinToString(", "), "바꾸기", "📞", Tone.INFO, Palette.PRIMARY) {
                 Dialogs.input(this@MainActivity, "보호자 번호", "여러 명이면 쉼표로 나눕니다", "010-1234-5678",
@@ -476,16 +539,105 @@ class MainActivity : Activity() {
                     parseNumbers(v)?.let { store.parentNumbers = it; Dialogs.toast(this@MainActivity, "저장했습니다"); nav.refresh() }
                 }
             },
-            ui.row("보호자 앱 다시 연결", "보호자 휴대폰을 바꿨거나 잃어버렸을 때", null, "🔁") {
+            ui.row("보호자 휴대폰 추가 · 앱 다시 설치", "지금 연결 그대로 다른 보호자 폰에도 연결", "QR 보기", "➕", Tone.INFO, Palette.PRIMARY) {
+                nav.push(shareKeyScreen())
+            },
+            ui.row("보호자 앱 다시 연결 (새 키)", "보호자 휴대폰을 잃어버렸을 때 · 이전 연결은 모두 끊김", null, "🔁") {
                 store.pendingSecret = Totp.newSecret(); nav.push(setupLink(first = false))
             },
         )))
-        addView(ui.notice("보호자 앱을 다시 연결하면 이전 보호자 앱의 코드는 쓸 수 없게 됩니다. 새 연결을 확인하기 전까지는 이전 연결이 그대로 동작합니다.", Tone.NEUTRAL, "ℹ️"))
+        addView(ui.notice("휴대폰을 추가하거나 앱을 다시 설치했다면 'QR 보기'를 쓰세요 (기존 보호자 폰도 계속 동작). " +
+            "휴대폰을 잃어버렸다면 '새 키'로 다시 연결해 잃어버린 폰을 끊으세요.", Tone.NEUTRAL, "ℹ️"))
+        if (Recovery.phase(this@MainActivity) != Recovery.Phase.NONE) {
+            addView(ui.sectionLabel("보호자 연결 복구"))
+            addView(ui.notice("복구가 요청되어 있습니다 (${Recovery.readyText(this@MainActivity)}부터 가능). 요청한 적이 없다면 취소하세요.", Tone.WARNING, "⏳"))
+            addView(ui.button("복구 요청 취소", ButtonStyle.DANGER) {
+                Dialogs.result(this@MainActivity, "복구 취소", listOf("✓ " + Recovery.cancel(this@MainActivity, "자녀 폰 보호자 설정"))); nav.refresh()
+            })
+        }
+    }
+
+    /** 지금 연결 키의 QR (보호자 폰 추가, 보호자 앱 재설치). 2분 뒤 자동으로 닫힌다. */
+    internal fun shareKeyScreen(): Screen = Screen("보호자 휴대폰 추가", autoRefresh = false) {
+        val secret = store.secret ?: return@Screen
+        addView(ui.notice("이 QR을 가진 사람은 이 휴대폰을 제어할 수 있습니다. 자녀가 보지 않을 때 여세요. 2분 뒤 자동으로 닫힙니다.", Tone.DANGER, "⚠️"))
+        addView(ui.card {
+            gravity = Gravity.CENTER_HORIZONTAL
+            addView(ImageView(this@MainActivity).apply { setImageBitmap(qr(Totp.uri(secret, "자녀 폰"), 640)); adjustViewBounds = true },
+                LinearLayout.LayoutParams(ui.dp(240), ui.dp(240)))
+            addView(ui.caption("새 보호자 폰의 KidGuard 보호자 앱 → 연결 시작(또는 연결 설정 → 연결 다시 하기) → QR 찍기").apply {
+                gravity = Gravity.CENTER; setPadding(0, ui.dp(8), 0, 0)
+            })
+        })
+        val number = ui.field("새 보호자 폰 번호 (문자 명령을 보낼 폰)", "010-1234-5678", "", InputType.TYPE_CLASS_PHONE,
+            "다른 사람의 폰을 추가하면 번호를 넣어 주세요. 같은 폰에 앱만 다시 설치했다면 비워 두세요.")
+        addView(number.view)
+        addView(ui.button("완료") {
+            val n = number.value
+            if (n.isNotEmpty()) {
+                val parsed = parseNumbers(n) ?: return@button
+                store.parentNumbers = (store.parentNumbers + parsed).distinctBy { kidguard.core.PhoneNumbers.normalize(it) }
+            }
+            nav.back()
+            Dialogs.result(this@MainActivity, "보호자 휴대폰 추가", listOfNotNull(
+                "✓ QR을 닫았습니다",
+                if (n.isNotEmpty()) "보호자 번호에 $n 를 추가했습니다" else null,
+                "새 보호자 앱에서 '연결 시험'으로 확인하세요.",
+            ))
+        })
+        val shown = nav.current
+        this@MainActivity.handler.postDelayed({ if (nav.current === shown) { nav.back(); Dialogs.toast(this@MainActivity, "QR을 자동으로 닫았습니다") } }, 2 * 60_000L)
+    }
+
+    /** 관리 권한(Device Owner) 등록 방법. */
+    internal fun ownerGuideScreen(): Screen = Screen("관리 권한 등록 방법") {
+        val owner = policy.isDeviceOwner
+        addView(ui.notice(if (owner) "관리 권한이 등록되어 있습니다. 이제 '보호 시작'을 누르세요." else
+            "관리 권한은 PC에서 USB로 한 번 등록합니다. 휴대폰에 계정이 하나라도 있으면 실패합니다.",
+            if (owner) Tone.SUCCESS else Tone.INFO, if (owner) "✅" else "🛠️"))
+        fun code(text: String) = ui.text(text, 13f, Palette.TEXT).apply {
+            typeface = android.graphics.Typeface.MONOSPACE; setTextIsSelectable(true)
+            background = ui.rounded(0xFFEDEFF3.toInt(), 8); setPadding(ui.dp(10), ui.dp(8), ui.dp(10), ui.dp(8))
+        }
+        addView(ui.card {
+            addView(ui.heading("1. 계정 지우기"))
+            addView(ui.body("설정 → 계정 및 백업 → 계정 관리에서 모든 계정을 지웁니다. 카카오톡 같은 앱이 만든 계정은 그 앱을 지워야 없어집니다. PC에서 남은 계정을 확인하세요 (아무것도 안 나와야 함):").apply { setPadding(0, ui.dp(6), 0, ui.dp(8)) })
+            addView(code("adb shell dumpsys account | findstr \"Account {\""))
+        })
+        addView(ui.card {
+            addView(ui.heading("2. 관리 권한 등록"))
+            addView(ui.body("휴대폰의 USB 디버깅을 켜고 PC에 연결한 뒤:").apply { setPadding(0, ui.dp(6), 0, ui.dp(8)) })
+            addView(code("adb shell dpm set-device-owner com.kidguard.app/.KidGuardAdminReceiver\nadb shell appops set com.kidguard.app GET_USAGE_STATS allow"))
+            addView(ui.caption("\"Success: Device owner set\"가 나오면 성공입니다.").apply { setPadding(0, ui.dp(8), 0, 0) })
+        })
+        addView(ui.card {
+            addView(ui.heading("흔한 오류"))
+            addView(ui.body("• \"already some accounts\": 계정이 남아 있습니다 → 1번을 다시\n• \"several users\": Secure Folder나 듀얼 메신저가 있습니다 → 지우거나 초기화\n• 그래도 안 되면 공장 초기화 후 계정 없이 시작하고, 등록 전에는 다른 앱을 설치하지 마세요").apply { setPadding(0, ui.dp(6), 0, 0) })
+        })
+        addView(ui.button("다시 확인") {
+            nav.refresh(force = true)
+            Dialogs.toast(this@MainActivity, if (policy.isDeviceOwner) "관리 권한이 확인되었습니다" else "아직 관리 권한이 없습니다")
+        })
+    }
+
+    /** 받은 명령 기록 (KG 문자만, 코드는 가려서). */
+    internal fun commandLogScreen(): Screen = Screen("받은 명령 기록", "보호자 문자가 왔는지, 어떻게 처리됐는지") {
+        addView(ui.notice("KG로 시작하는 문자만 기록합니다 (일반 문자는 기록하지 않음). 코드는 가려서 보여 줍니다.", Tone.NEUTRAL, "ℹ️"))
+        val log = store.commandLog().reversed()
+        if (log.isEmpty()) { addView(ui.notice("아직 받은 명령이 없습니다. 보호자 앱에서 '지금 상태 확인'을 눌러 보세요.", Tone.INFO)); return@Screen }
+        val fmt = SimpleDateFormat("M/d HH:mm", Locale.KOREA)
+        log.take(50).forEach { e ->
+            addView(ui.card(12) {
+                addView(ui.caption("${fmt.format(Date(e.atMs))} · ${e.from}", if (e.ok) Tone.SUCCESS.fg else Tone.DANGER.fg))
+                addView(ui.text(kidguard.core.ReplyParser.describeCommand(e.text), 15f, bold = true).apply { setPadding(0, ui.dp(4), 0, 0) })
+                addView(ui.caption((if (e.ok) "✓ " else "✗ ") + e.result, Palette.TEXT).apply { setPadding(0, ui.dp(2), 0, 0) })
+            })
+        }
     }
 
     // ---------- 비상 마스터키 ----------
 
-    internal fun masterScreen() = Screen("비상 마스터키", "보호자 휴대폰이 없을 때 쓰는 1회용 코드") {
+    internal fun masterScreen(): Screen = Screen("비상 마스터키", "보호자 휴대폰이 없을 때 쓰는 1회용 코드") {
         addView(ui.notice("보호자 휴대폰을 쓸 수 없을 때, 빌린 휴대폰에서 'KG 코드' 문자를 보내거나 자녀에게 코드 하나를 불러 주어 이 휴대폰에 넣게 합니다. 각 코드는 한 번만 쓸 수 있습니다.", Tone.NEUTRAL, "ℹ️"))
         addView(ui.card {
             addView(ui.fact("남은 코드", "${store.masterRemaining}개", if (store.masterRemaining <= 2) Tone.WARNING.fg else Palette.TEXT))
@@ -515,7 +667,7 @@ class MainActivity : Activity() {
         })
     }
 
-    internal fun codesScreen() = Screen("새 비상 마스터키", autoRefresh = false) {
+    internal fun codesScreen(): Screen = Screen("새 비상 마스터키", autoRefresh = false) {
         addView(ui.notice("지금만 보입니다. 종이에 적거나 이메일로 받은 뒤 '다 적었습니다'를 누르세요.", Tone.WARNING, "🗝️"))
         addCodes(this)
         val status = ui.caption("")
@@ -543,7 +695,7 @@ class MainActivity : Activity() {
     }
 
     /** 마스터키를 받을 이메일 설정. */
-    internal fun mailScreen(sendShownAfterSave: Boolean) = Screen("마스터키 이메일", autoRefresh = false) {
+    internal fun mailScreen(sendShownAfterSave: Boolean): Screen = Screen("마스터키 이메일", autoRefresh = false) {
         addView(ui.notice("새 마스터키를 만들 때 보호자 이메일로 자동으로 보냅니다. 보내는 계정은 이 용도로만 쓰는 Gmail을 권장합니다 (비밀번호가 이 휴대폰에 저장되기 때문).", Tone.NEUTRAL, "ℹ️"))
         val to = ui.field("받을 이메일 (보호자)", "parent@example.com", store.mailTo, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS)
         val user = ui.field("보내는 Gmail 주소", "sender@gmail.com", store.smtpUser, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS)
@@ -574,7 +726,7 @@ class MainActivity : Activity() {
 
     // ---------- 고급 설정 ----------
 
-    internal fun advancedScreen() = Screen("고급 설정", "VPN 락다운, 권한, 시험용 기능") {
+    internal fun advancedScreen(): Screen = Screen("고급 설정", "VPN 락다운, 권한, 시험용 기능") {
         val usage = UsageReader.hasAccess(this@MainActivity)
         addView(ui.listCard(listOf(
             ui.row("VPN 락다운", "필터가 꺼지면 인터넷을 모두 막습니다", if (store.lockdown) "켜짐" else "꺼짐", "🔐",
@@ -605,11 +757,26 @@ class MainActivity : Activity() {
 
     // ================= 비상 코드 (보호자 휴대폰을 쓸 수 없을 때) =================
 
-    internal fun emergencyScreen() = Screen("비상 코드로 풀기", autoRefresh = false) {
+    internal fun emergencyScreen(): Screen = Screen("보호자 휴대폰을 쓸 수 없을 때", autoRefresh = false) {
         Emergency.build(ui, this) { lines ->
             Dialogs.result(this@MainActivity, "비상 해제", lines)
             if (lines.any { it.startsWith("✓") }) nav.home()
         }
+        addView(ui.sectionLabel("보호자 앱의 연결 키를 잃어버렸을 때"))
+        addView(ui.card {
+            addView(ui.body("비상 코드로 '보호자 연결 복구'를 요청하면 24시간 뒤부터 이 휴대폰에서 새 보호자 앱을 연결할 수 있습니다. " +
+                "요청할 때와 가능해질 때 보호자에게 알림이 가고, 그 사이에 취소할 수 있습니다."))
+            addView(ui.button("비상 코드로 복구 요청", ButtonStyle.SECONDARY) {
+                Dialogs.input(this@MainActivity, "보호자 연결 복구", "비상 코드(10자리)를 넣어 주세요. 코드는 한 번만 쓸 수 있습니다.", "ABCDE-FGHJK", "",
+                    InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS, "요청") { v ->
+                    when (store.useMasterLocally(v)) {
+                        Store.CodeResult.OK -> { Dialogs.result(this@MainActivity, "복구 요청", listOf("✓ " + Recovery.request(this@MainActivity, "자녀 폰 화면"))); nav.home() }
+                        Store.CodeResult.WRONG -> Dialogs.result(this@MainActivity, "복구 요청", listOf("✗ 비상 코드가 맞지 않습니다 (이미 쓴 코드일 수 있습니다)"))
+                        Store.CodeResult.LOCKED_OUT -> Dialogs.result(this@MainActivity, "복구 요청", listOf("✗ 여러 번 틀려 1시간 동안 입력할 수 없습니다"))
+                    }
+                }
+            })
+        })
     }
 
     // ================= 도우미 =================
@@ -623,5 +790,8 @@ class MainActivity : Activity() {
     private fun minutesLeft(until: Long) = ((until - System.currentTimeMillis()) / 60_000).coerceAtLeast(0)
     private fun hhmm(ms: Long) = SimpleDateFormat("HH:mm", Locale.KOREA).format(Date(ms))
 
-    companion object { private const val REQ_VPN = 1 }
+    companion object {
+        private const val REQ_VPN = 1
+        private const val REQ_SMS = 2
+    }
 }

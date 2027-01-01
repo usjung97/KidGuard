@@ -13,6 +13,11 @@
         android:icon="@android:drawable/ic_menu_manage"
         android:theme="@style/KidGuardTheme">
 
+        <!-- QR 스캐너 모듈을 앱 설치 때 미리 받아 두도록 요청 -->
+        <meta-data
+            android:name="com.google.mlkit.vision.DEPENDENCIES"
+            android:value="barcode_ui" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

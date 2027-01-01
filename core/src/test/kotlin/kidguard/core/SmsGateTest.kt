@@ -161,6 +161,9 @@ class SmsGateTest {
         assertNull(p("SUSPEND"))
         assertNull(p("SUSPEND 2000"))
         assertEquals(Command.Resume, p("RESUME"))
+        assertEquals(Command.Recover, p("RECOVER"))
+        assertEquals(Command.RecoverCancel, p("recover cancel"))
+        assertNull(p("RECOVER NOW"))
     }
 
     @Test fun `korean phone number formats are equal`() {
@@ -253,6 +256,9 @@ class SmsGateMasterTest {
         assertTrue(reply(send("KG MASTER OFF", state = s)).contains("할 수 없습니다"))
         assertTrue(reply(send("KG MASTER NEW", state = s)).contains("할 수 없습니다"))
         assertTrue(reply(send("KG SUSPEND ALL", state = s)).contains("할 수 없습니다"))
+        // 연결 키를 잃은 보호자가 빌린 폰에서 복구를 요청·취소할 수 있어야 한다
+        assertEquals(Command.Recover, assertIs<SmsAction.Run>(send("KG RECOVER", state = s).action).command)
+        assertEquals(Command.RecoverCancel, assertIs<SmsAction.Run>(send("KG RECOVER CANCEL", state = s).action).command)
         assertEquals(Command.Resume, assertIs<SmsAction.Run>(send("KG RESUME", state = s).action).command)
     }
 
