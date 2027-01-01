@@ -18,6 +18,10 @@ import kidguard.core.Totp
  */
 class Store private constructor(private val prefs: SharedPreferences) {
 
+    /** 설정이 바뀔 때 알림 (화면 갱신용). SharedPreferences 는 리스너를 약하게 잡으므로 부르는 쪽이 참조를 들고 있어야 한다. */
+    fun listen(l: SharedPreferences.OnSharedPreferenceChangeListener) = prefs.registerOnSharedPreferenceChangeListener(l)
+    fun unlisten(l: SharedPreferences.OnSharedPreferenceChangeListener) = prefs.unregisterOnSharedPreferenceChangeListener(l)
+
     /** OTP 비밀키 (160비트 무작위). 부모 폰의 OTP 앱과 같은 값. */
     var secret: ByteArray?
         get() = prefs.getString(K_SECRET, null)?.let { Base32.decode(it) }

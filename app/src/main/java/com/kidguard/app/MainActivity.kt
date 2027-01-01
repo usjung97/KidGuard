@@ -83,10 +83,26 @@ class MainActivity : Activity() {
         super.onResume()
         expectingReturn = false
         nav.refresh()
+        // 문자 명령(보호 다시 켜기, 인터넷 열기 등)이나 알람으로 상태가 바뀌면 열려 있는 화면에 바로 반영한다
+        store.listen(storeListener)
+        handler.postDelayed(periodicRefresh, REFRESH_MS)
+    }
+
+    /** 설정이 바뀌면 잠깐 모았다가 한 번만 다시 그린다 (명령 하나가 여러 값을 바꾸므로). */
+    private val storeListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+        handler.removeCallbacks(refreshNow); handler.postDelayed(refreshNow, 300)
+    }
+    private val refreshNow = Runnable { nav.refresh() }
+
+    /** 시간이 지나 바뀌는 것(일시 해제 종료, 인터넷 허용 시간, VPN 상태)을 위해 주기적으로도 다시 그린다. */
+    private val periodicRefresh = object : Runnable {
+        override fun run() { nav.refresh(); handler.postDelayed(this, REFRESH_MS) }
     }
 
     override fun onPause() {
         super.onPause()
+        store.unlisten(storeListener)
+        handler.removeCallbacks(refreshNow); handler.removeCallbacks(periodicRefresh)
         if (!expectingReturn && guardianOpen) closeGuardian(null)
     }
 
@@ -860,5 +876,6 @@ class MainActivity : Activity() {
     companion object {
         private const val REQ_VPN = 1
         private const val REQ_SMS = 2
+        private const val REFRESH_MS = 30_000L
     }
 }

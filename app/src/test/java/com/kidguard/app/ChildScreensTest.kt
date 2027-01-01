@@ -133,6 +133,28 @@ class ChildScreensTest {
         Shot.screen(a, "child-28-home-recovery-ready")
     }
 
+    private fun texts(v: android.view.View): String = when (v) {
+        is android.widget.TextView -> v.text.toString() + "\n"
+        is android.view.ViewGroup -> (0 until v.childCount).joinToString("") { texts(v.getChildAt(it)) }
+        else -> ""
+    }
+
+    @Test fun screenFollowsChangesWhileOpen() {
+        configure()
+        store.suspendUntil = System.currentTimeMillis() + 90 * 60_000L
+        val a = launch()
+        val root = a.window.decorView
+        org.junit.Assert.assertTrue("일시 해제" in texts(root))
+        // 보호자가 문자로 "다시 켜기"를 보낸 것처럼: 앱을 다시 열지 않아도 화면이 바뀌어야 한다
+        store.suspendUntil = 0
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500))
+        org.junit.Assert.assertFalse(texts(root), "일시 해제" in texts(root))
+        // 시간이 지나 끝나는 경우도 주기적으로 다시 그린다
+        store.suspendUntil = System.currentTimeMillis() + 60_000L
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500))
+        org.junit.Assert.assertTrue("일시 해제" in texts(root))
+    }
+
     @Test fun suspendedHome() {
         configure()
         store.suspendUntil = System.currentTimeMillis() + 90 * 60_000L
