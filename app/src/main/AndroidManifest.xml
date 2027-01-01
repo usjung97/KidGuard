@@ -52,6 +52,27 @@
             android:theme="@style/KidGuardTheme.Dark"
             android:taskAffinity="com.kidguard.app.lock" />
 
+        <!-- QR 등록(공장 초기화 후 첫 화면 6번 누르기) 중 Android 가 여는 화면: 관리 방식 답하기, 등록 완료 안내 (QrSetup.kt) -->
+        <activity
+            android:name=".ProvisioningActivity"
+            android:exported="true"
+            android:permission="android.permission.BIND_DEVICE_ADMIN"
+            android:excludeFromRecents="true"
+            android:theme="@style/KidGuardTheme">
+            <intent-filter>
+                <action android:name="android.app.action.GET_PROVISIONING_MODE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.app.action.ADMIN_POLICY_COMPLIANCE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.app.action.PROVISIONING_SUCCESSFUL" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
         <!-- Device Owner 등록 대상 -->
         <receiver
             android:name=".KidGuardAdminReceiver"

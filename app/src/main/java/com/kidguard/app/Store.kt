@@ -237,6 +237,11 @@ class Store private constructor(private val prefs: SharedPreferences) {
     fun isOpen(now: Long = System.currentTimeMillis()) = openUntil > now
     val isConfigured get() = secret != null && parentNumbers.isNotEmpty()
 
+    /** QR 로 관리 권한을 막 등록함: 다음에 앱을 열면 처음 설정으로 바로 간다 (QrSetup). */
+    var continueSetup: Boolean
+        get() = prefs.getBoolean(K_CONTINUE_SETUP, false)
+        set(v) = prefs.edit().putBoolean(K_CONTINUE_SETUP, v).apply()
+
     private fun str(key: String) = object : kotlin.properties.ReadWriteProperty<Any?, String> {
         override fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>) = prefs.getString(key, "")!!
         override fun setValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>, value: String) =
@@ -288,6 +293,7 @@ class Store private constructor(private val prefs: SharedPreferences) {
         private const val K_DEVICE_LOCKED = "device_locked"
         private const val K_SUSPENDED = "suspended"
         private const val K_DECISION = "decision"
+        private const val K_CONTINUE_SETUP = "continue_setup"
 
         /** 검증용 기본 허용목록. */
         val DEFAULT_ALLOW = setOf("ebs.co.kr", "ebsi.co.kr")

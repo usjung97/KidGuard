@@ -70,6 +70,14 @@ class MainActivity : Activity() {
         nav.setRoot(homeScreen())
     }
 
+    /** QR 로 막 등록했으면 첫 화면을 거치지 않고 처음 설정 1단계로 (QrSetup). */
+    internal fun continueAfterQr() {
+        if (!store.continueSetup) return
+        store.continueSetup = false
+        QrSetup.dismiss(this)
+        if (!store.isConfigured && policy.isDeviceOwner) nav.push(setupContacts())
+    }
+
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         nav.refresh(force = true)
@@ -83,6 +91,7 @@ class MainActivity : Activity() {
         super.onResume()
         expectingReturn = false
         nav.refresh()
+        continueAfterQr()
         // 문자 명령(보호 다시 켜기, 인터넷 열기 등)이나 알람으로 상태가 바뀌면 열려 있는 화면에 바로 반영한다
         store.listen(storeListener)
         Remote.start(this)
@@ -172,7 +181,7 @@ class MainActivity : Activity() {
         if (!policy.isDeviceOwner) target.addView(ui.card {
             background = ui.rounded(Tone.DANGER.bg, 16)
             addView(ui.text("🛠️  관리 권한이 없습니다", 17f, Tone.DANGER.fg, bold = true))
-            addView(ui.body("PC에서 한 번 등록해야 보호 기능을 쓸 수 있습니다. 휴대폰에 계정이 남아 있으면 등록이 실패합니다.").apply { setPadding(0, ui.dp(6), 0, 0) })
+            addView(ui.body("한 번 등록해야 보호 기능을 쓸 수 있습니다. 공장 초기화 후 QR로 등록(권장)하거나, PC(adb)로 등록합니다.").apply { setPadding(0, ui.dp(6), 0, 0) })
             addView(ui.button("관리 권한 등록 방법") { nav.push(ownerGuideScreen()) })
         })
         if (PermissionHelp.smsMissing(this@MainActivity)) target.addView(PermissionHelp.card(ui, this@MainActivity,
@@ -201,7 +210,7 @@ class MainActivity : Activity() {
                 addView(ui.body("${Recovery.untilText(this@MainActivity)}까지 보호자 코드 없이 모든 보호를 지울 수 있습니다. 해제하면 관리 권한이 사라지고 앱을 지울 수 있게 됩니다. 보호자가 직접 해 주세요.").apply { setPadding(0, ui.dp(6), 0, 0) })
                 addView(ui.button("완전 해제", ButtonStyle.DANGER) {
                     Dialogs.confirm(this@MainActivity, "완전 해제",
-                        "모든 제한과 관리 권한을 지웁니다. 이 앱에서는 다시 켤 수 없고, 다시 쓰려면 초기화 후 PC로 처음부터 등록해야 합니다. 보호자에게 알림이 갑니다.", "완전 해제") {
+                        "모든 제한과 관리 권한을 지웁니다. 이 앱에서는 다시 켤 수 없고, 다시 쓰려면 초기화 후 QR이나 PC로 처음부터 등록해야 합니다. 보호자에게 알림이 갑니다.", "완전 해제") {
                         Dialogs.result(this@MainActivity, "완전 해제", Recovery.release(this@MainActivity)); nav.home(); nav.refresh(force = true)
                     }
                 })
@@ -373,7 +382,7 @@ class MainActivity : Activity() {
         val owner = policy.isDeviceOwner
         val sms = !PermissionHelp.smsMissing(this@MainActivity)
         addView(ui.listCard(listOf(
-            ui.row("관리 권한", if (owner) "보호 기능을 쓰는 데 필요합니다" else "눌러서 PC 등록 방법 보기", if (owner) "확인됨" else "없음", "🛠️",
+            ui.row("관리 권한", if (owner) "보호 기능을 쓰는 데 필요합니다" else "눌러서 등록 방법 보기 (QR 또는 PC)", if (owner) "확인됨" else "없음", "🛠️",
                 if (owner) Tone.SUCCESS else Tone.DANGER, if (owner) Tone.SUCCESS.fg else Tone.DANGER.fg) { if (!owner) nav.push(ownerGuideScreen()) },
             ui.row("문자 권한", if (sms) "보호자 명령을 받고 답장하는 데 필요" else if (owner) "보호 시작을 누르면 자동으로 허용됩니다" else "눌러서 허용하기",
                 if (sms) "있음" else "없음", "💬", if (sms) Tone.SUCCESS else Tone.WARNING, if (sms) Tone.SUCCESS.fg else Tone.WARNING.fg) {
@@ -632,16 +641,28 @@ class MainActivity : Activity() {
         this@MainActivity.handler.postDelayed({ if (nav.current === shown) { nav.back(); Dialogs.toast(this@MainActivity, "QR을 자동으로 닫았습니다") } }, 2 * 60_000L)
     }
 
-    /** 관리 권한(Device Owner) 등록 방법. */
+    /** 관리 권한(Device Owner) 등록 방법: QR(권장, PC 없음)과 PC(adb). */
     internal fun ownerGuideScreen(): Screen = Screen("관리 권한 등록 방법") {
         val owner = policy.isDeviceOwner
         addView(ui.notice(if (owner) "관리 권한이 등록되어 있습니다. 이제 '보호 시작'을 누르세요." else
-            "관리 권한은 PC에서 USB로 한 번 등록합니다. 휴대폰에 계정이 하나라도 있으면 실패합니다.",
+            "관리 권한은 처음 한 번만 등록합니다. 두 방법 중 하나를 고르세요. 휴대폰에 계정이 하나라도 있으면 등록이 실패하므로, 둘 다 공장 초기화한 폰에서 시작합니다.",
             if (owner) Tone.SUCCESS else Tone.INFO, if (owner) "✅" else "🛠️"))
         fun code(text: String) = ui.text(text, 13f, Palette.TEXT).apply {
             typeface = android.graphics.Typeface.MONOSPACE; setTextIsSelectable(true)
             background = ui.rounded(0xFFEDEFF3.toInt(), 8); setPadding(ui.dp(10), ui.dp(8), ui.dp(10), ui.dp(8))
         }
+        addView(ui.sectionLabel("QR로 등록 (권장, PC 없음)"))
+        addView(ui.card {
+            addView(ui.heading("보호자 앱의 QR로 등록"))
+            addView(ui.body("1. 보호자 폰의 'KidGuard 보호자' 앱 → 기타 → '자녀 폰 등록 QR'을 엽니다.\n" +
+                "2. 이 폰을 공장 초기화합니다 (설정 → 일반 → 초기화). 지금 이 앱과 데이터는 지워집니다.\n" +
+                "3. 초기화 후 첫 '시작' 화면의 빈 곳을 6번 빠르게 누릅니다. QR 리더가 열립니다.\n" +
+                "4. 보호자 앱의 QR을 찍고, 안내에 따라 진행합니다 (Wi-Fi 연결 → KidGuard 내려받기 → 관리 권한 등록).\n" +
+                "5. 휴대폰 기본 설정이 끝나면 KidGuard가 열리고 처음 설정 4단계가 이어집니다.").apply { setPadding(0, ui.dp(6), 0, ui.dp(8)) })
+            addView(ui.caption("QR 리더가 안 열리면: 첫 화면(언어 선택)에서만 됩니다. Wi-Fi·계정 화면으로 넘어갔다면 다시 초기화하세요. " +
+                "보호자 앱이 없으면 릴리스의 kidguard-provisioning-qr.png를 PC 화면이나 종이에 띄워 찍어도 됩니다."))
+        })
+        addView(ui.sectionLabel("PC(adb)로 등록"))
         if (!owner) addPrecheck(this)
         addView(ui.card {
             addView(ui.heading("1. 계정 지우기"))
