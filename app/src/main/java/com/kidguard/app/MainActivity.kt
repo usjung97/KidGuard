@@ -199,7 +199,7 @@ class MainActivity : Activity() {
     // ================= 보호자 설정 열기·닫기 =================
 
     private fun askGuardianCode() {
-        Dialogs.code(this, "보호자 설정 열기", "보호자 앱(또는 OTP 앱)에 보이는 6자리 코드를 넣어 주세요.") { code ->
+        Dialogs.code(this, "보호자 설정 열기", "보호자 앱(또는 Google OTP)에 보이는 6자리 코드를 넣어 주세요.") { code ->
             when (store.checkLocalCode(code)) {
                 Store.CodeResult.OK -> { guardianOpen = true; bumpGuardianTimer(); nav.push(guardianMenu()) }
                 Store.CodeResult.WRONG -> Dialogs.info(this, "코드가 맞지 않습니다", "보호자 앱의 새 코드로 다시 해 보세요.\n5번 틀리면 30분 동안 입력할 수 없습니다.")
@@ -270,7 +270,7 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER; typeface = android.graphics.Typeface.MONOSPACE
             })
         })
-        addView(ui.caption("Google Authenticator 같은 OTP 앱으로도 같은 QR을 찍어 두면, 보호자 앱을 쓸 수 없을 때 예비로 쓸 수 있습니다.").apply { setPadding(ui.dp(4), ui.dp(10), 0, 0) })
+        addView(ui.caption("같은 QR을 보호자 폰의 Google OTP(+ → QR 코드 스캔)에도 꼭 등록하세요. 보호자 앱을 쓸 수 없을 때 예비 열쇠가 됩니다.").apply { setPadding(ui.dp(4), ui.dp(10), 0, 0) })
         val code = ui.field("보호자 앱에 보이는 6자리 코드", "000000", "", InputType.TYPE_CLASS_NUMBER, "보호자 앱의 '자녀 폰 화면용 코드'에 30초마다 바뀌는 숫자가 나옵니다.")
         addView(code.view)
         addView(ui.button("연결 확인") {
@@ -284,7 +284,7 @@ class MainActivity : Activity() {
                     } else {
                         if (recovery) { Recovery.completed(this@MainActivity); nav.home() } else nav.back()
                         Dialogs.result(this@MainActivity, if (recovery) "보호자 연결 복구" else "보호자 앱 다시 연결",
-                            listOf("✓ 새 보호자 앱과 연결했습니다", "이전 보호자 앱(또는 OTP 앱)의 코드는 이제 쓸 수 없습니다.",
+                            listOf("✓ 새 보호자 앱과 연결했습니다", "이전 보호자 앱과 Google OTP의 코드는 이제 쓸 수 없습니다. Google OTP도 새 QR로 다시 등록하세요.",
                                 "보호자 앱에서 '연결 시험'으로 문자가 오가는지 확인하세요."))
                     }
                 }

@@ -252,9 +252,16 @@ class MainActivity : Activity() {
             addView(ui.button("다른 키로 다시 하기", ButtonStyle.TEXT) { store.secret = null; nav.refresh(force = true) })
             return@Screen
         }
+        addView(ui.notice("자녀 폰 KidGuard의 '보호자 휴대폰 연결' 화면(처음 설정 2단계, 또는 보호자 설정 → 보호자 연락처와 연결)에 QR을 띄워 두고, 같은 QR을 아래 두 곳에 등록합니다.", Tone.INFO, "📱"))
         addView(ui.card {
-            addView(ui.heading("QR 코드로 연결 (권장)"))
-            addView(ui.body("자녀 폰 KidGuard의 '보호자 휴대폰 연결' 화면(처음 설정 2단계, 또는 보호자 설정 → 보호자 연락처와 연결)에 나온 QR을 찍습니다.").apply { setPadding(0, ui.dp(6), 0, 0) })
+            addView(ui.heading("1. Google OTP에 등록 (예비 열쇠)"))
+            addView(ui.body("Google OTP → 오른쪽 아래 + → QR 코드 스캔 → 자녀 폰의 QR을 찍습니다. " +
+                "이 앱의 연결 키를 잃어도 Google OTP의 6자리로 자녀 폰을 다시 열 수 있습니다.").apply { setPadding(0, ui.dp(6), 0, 0) })
+            addView(ui.button("Google OTP 열기", ButtonStyle.SECONDARY) { openGoogleOtp() })
+        })
+        addView(ui.card {
+            addView(ui.heading("2. 이 앱에 등록"))
+            addView(ui.body("같은 QR을 찍습니다.").apply { setPadding(0, ui.dp(6), 0, 0) })
             addView(ui.button("📷  QR 찍기") { scanQr() })
         })
         addView(ui.card {
@@ -273,7 +280,8 @@ class MainActivity : Activity() {
         addView(ui.steps(2, steps))
         addView(ui.notice("자녀 폰의 '보호자 앱에 보이는 6자리 코드' 칸에 아래 숫자를 넣고 '연결 확인'을 누르세요.", Tone.INFO, "🔢"))
         addCodeCard(this)
-        addView(ui.notice("Google Authenticator 같은 OTP 앱으로도 같은 QR을 찍어 두면, 이 휴대폰을 쓸 수 없을 때 예비로 쓸 수 있습니다.", Tone.NEUTRAL, "💡"))
+        addView(ui.notice("Google OTP의 \"KidGuard\" 6자리가 위 숫자와 같은지 확인하세요 (30초마다 함께 바뀜). 다르면 두 앱이 다른 QR을 찍은 것이니 다시 찍으세요. 아직 등록하지 않았다면 지금 하세요.", Tone.NEUTRAL, "🔑"))
+        addView(ui.button("Google OTP 열기", ButtonStyle.SECONDARY) { openGoogleOtp() })
         addView(ui.caption("자녀 폰에서 '연결 확인'을 누른 뒤 아래 버튼을 누르면, 문자가 실제로 오가는지 시험합니다.").apply { setPadding(ui.dp(4), ui.dp(12), 0, 0) })
         addView(ui.button("연결 시험하기") { nav.setRoot(homeScreen()); startConnectionTest() })
     }
@@ -548,6 +556,16 @@ class MainActivity : Activity() {
         addView(ui.notice("자녀 폰에서 '보호자 설정'을 열 때 이 숫자를 넣습니다. 30초마다 바뀌고, 한 번 쓴 숫자는 다시 쓸 수 없습니다.", Tone.NEUTRAL, "ℹ️"))
         addCodeCard(this)
         addView(ui.caption("자녀가 보는 앞에서 넣어도 괜찮습니다. 곧 쓸 수 없는 숫자가 됩니다.").apply { gravity = Gravity.CENTER; setPadding(0, ui.dp(12), 0, 0) })
+        addView(ui.button("Google OTP 열기 (같은 숫자인지 확인)", ButtonStyle.SECONDARY) { openGoogleOtp() })
+    }
+
+    /** Google OTP(Google Authenticator)를 연다. 없으면 Play 스토어의 설치 화면으로. */
+    private fun openGoogleOtp() {
+        packageManager.getLaunchIntentForPackage(GOOGLE_OTP)?.let { startActivity(it); return }
+        Dialogs.confirm(this, "Google OTP가 없습니다", "Play 스토어에서 Google OTP를 설치할까요? 설치한 뒤 Google 계정으로 로그인하면 코드가 백업됩니다.", "설치하러 가기") {
+            runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$GOOGLE_OTP"))) }
+                .onFailure { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$GOOGLE_OTP"))) }
+        }
     }
 
     // ================= 주고받은 문자 =================
@@ -581,13 +599,14 @@ class MainActivity : Activity() {
                 }
             },
             ui.row("연결 시험", "문자가 실제로 오가는지 확인", null, "📡") { startConnectionTest() },
+            ui.row("Google OTP 열기", "예비 열쇠 확인 · 자녀 폰 QR 등록", null, "🔑") { openGoogleOtp() },
             ui.row("연결 다시 하기", "자녀 폰의 새 QR로 다시 연결 (앱 재설치, 새 키)", null, "🔁") {
                 Dialogs.confirm(this@MainActivity, "연결 다시 하기", "지금 연결을 지우고 자녀 폰의 QR로 다시 연결합니다.", "다시 연결") {
                     store.secret = null; store.link = ParentLink.State(); nav.push(onboardKey())
                 }
             },
         )))
-        addView(ui.notice("이 앱은 자녀 폰의 열쇠입니다. 이 휴대폰의 화면 잠금을 꼭 켜 두세요. 휴대폰을 잃어버리면 자녀 폰에서 '보호자 앱 다시 연결'을 하세요.", Tone.NEUTRAL, "🔐"))
+        addView(ui.notice("이 앱은 자녀 폰의 열쇠입니다. 이 휴대폰의 화면 잠금을 꼭 켜 두세요. 휴대폰을 잃어버리면 새 폰의 Google OTP(같은 Google 계정)로 자녀 폰의 보호자 설정을 열어 '보호자 앱 다시 연결 (새 키)'을 하세요.", Tone.NEUTRAL, "🔐"))
     }
 
     // ================= 직접 명령 =================
@@ -641,5 +660,7 @@ class MainActivity : Activity() {
         private const val REQ_AUTH = 1
         private const val REQ_SMS = 2
         private const val TEST_TITLE = "연결 시험"
+        /** Google OTP (영어 이름 Google Authenticator) */
+        private const val GOOGLE_OTP = "com.google.android.apps.authenticator2"
     }
 }
