@@ -29,6 +29,7 @@ import kidguard.core.Base32
 import kidguard.core.Domains
 import kidguard.core.KidStatus
 import kidguard.core.ParentLink
+import kidguard.core.ProvisioningQr
 import kidguard.core.ReplyParser
 import kidguard.core.RuleText
 import kidguard.core.Totp
@@ -148,6 +149,11 @@ class MainActivity : Activity() {
                 addView(ui.body("• KidGuard가 설치된 자녀 폰\n• 이 휴대폰의 문자 권한\n• 이 휴대폰의 화면 잠금(PIN·지문)").apply { setPadding(0, ui.dp(6), 0, 0) })
                 addView(ui.button("연결 시작") { nav.push(onboardNumber()) })
             })
+            addView(ui.card {
+                addView(ui.heading("자녀 폰에 아직 KidGuard가 없다면"))
+                addView(ui.body("PC 없이 QR로 설치하고 관리 권한까지 등록할 수 있습니다. 자녀 폰을 공장 초기화해야 합니다.").apply { setPadding(0, ui.dp(6), 0, 0) })
+                addView(ui.button("자녀 폰 등록 QR", ButtonStyle.SECONDARY) { nav.push(enrollQrScreen()) })
+            })
             if (!getSystemService(KeyguardManager::class.java).isDeviceSecure)
                 addView(ui.notice("이 휴대폰에 화면 잠금이 없습니다. 이 앱이 자녀 폰의 열쇠가 되므로 꼭 설정해 주세요.", Tone.DANGER, "⚠️"))
             return@Screen
@@ -195,6 +201,7 @@ class MainActivity : Activity() {
         )))
         addView(ui.sectionLabel("기타"))
         addView(ui.listCard(listOf(
+            ui.row("자녀 폰 등록 QR", "PC 없이 새 폰에 KidGuard 설치·관리 권한 등록", null, "📲", Tone.NEUTRAL) { nav.push(enrollQrScreen()) },
             ui.row("자녀 폰 화면용 코드", "자녀 폰에서 보호자 설정을 열 때 넣는 6자리", null, "🔢") { nav.push(codeScreen()) },
             ui.row("주고받은 기록", "보낸 명령과 자녀 폰의 답장 (인터넷·문자)", "${store.log().size}건", "💬") { nav.push(historyScreen()) },
             ui.row("연결 설정", "자녀 폰 번호, 연결 다시 하기", null, "🔗", Tone.NEUTRAL) { nav.push(connectionScreen()) },
@@ -228,8 +235,7 @@ class MainActivity : Activity() {
                 updateBusy = false
                 store.updateCheckedAt = System.currentTimeMillis()
                 r.onSuccess { m ->
-                    store.updateManifestText = listOf("tag=${m.tag}", "versionName=${m.versionName}", "versionCode=${m.versionCode}",
-                        "child.file=${m.child.file}", "child.sha256=${m.child.sha256}", "parent.file=${m.parent.file}", "parent.sha256=${m.parent.sha256}").joinToString("\n")
+                    store.updateManifestText = m.toText()
                     if (!quiet) updateMessage = true to (if (parentUpdateAvailable()) "새 버전 ${m.versionName}이 있습니다" else "이 앱은 최신 버전입니다 (${m.versionName})")
                 }.onFailure { if (!quiet) updateMessage = false to (it.message ?: "확인하지 못했습니다") }
                 nav.refresh(force = true)
@@ -284,6 +290,107 @@ class MainActivity : Activity() {
             })
         })
         addView(ui.button("새 버전 확인") { if (!updateBusy) checkUpdate(quiet = false) })
+    }
+
+    // ---------- 자녀 폰 등록 QR (공장 초기화한 자녀 폰의 첫 화면을 6번 눌러 찍는다) ----------
+
+    /** QR 에 넣을 Wi-Fi. 비밀번호는 저장하지 않고 이 화면이 열려 있는 동안만 메모리에 둔다. */
+    private var wifi = ProvisioningQr.Wifi("", "", ProvisioningQr.Security.WPA)
+    /** 시험(화면 미리보기)용: 업데이트 주소와 이 앱의 서명 체크섬. */
+    internal var repoOverride: String? = null
+    internal var ownChecksumOverride: String? = null
+
+    private fun updateRepo() = repoOverride ?: BuildConfig.UPDATE_REPO
+
+    /** 이 앱의 서명 인증서 체크섬. 릴리스는 두 앱을 같은 키로 서명하므로 자녀 폰 앱과 같다. */
+    private fun ownChecksum(): String? = ownChecksumOverride ?: runCatching {
+        val info = packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+        info.signingInfo?.apkContentsSigners?.firstOrNull()?.toByteArray()?.let { ProvisioningQr.signatureChecksum(it) }
+    }.getOrNull()
+
+    data class EnrollQr(val json: String, val version: String?, val checksumFromRelease: Boolean)
+
+    /**
+     * 주소: 최신 릴리스 정보를 알면 그 버전의 파일, 모르면 "최신 릴리스" 고정 주소.
+     * 체크섬: 릴리스 정보에 있으면 그 값 (임시 키로 서명된 릴리스도 맞음), 없으면 이 앱의 서명.
+     */
+    internal fun enrollQr(): EnrollQr? {
+        val repo = updateRepo()
+        if (!kidguard.core.UpdateManifest.validRepo(repo)) return null
+        val m = store.updateManifest
+        val url = m?.downloadUrl(repo, kidguard.core.UpdateManifest.App.CHILD) ?: ProvisioningQr.latestChildUrl(repo)
+        val checksum = m?.childSignature ?: ownChecksum() ?: return null
+        return EnrollQr(ProvisioningQr.json(url, checksum, wifi), m?.versionName, m?.childSignature != null)
+    }
+
+    internal fun enrollQrScreen(): Screen = Screen("자녀 폰 등록 QR", "PC 없이 KidGuard 설치와 관리 권한 등록", autoRefresh = false) {
+        // 릴리스 정보(주소·서명)가 오래됐으면 조용히 새로 확인한다. 끝나면 화면이 다시 그려진다.
+        if (kidguard.core.UpdateManifest.validRepo(updateRepo()) && !updateBusy && repoOverride == null &&
+            System.currentTimeMillis() - store.updateCheckedAt > 10 * 60_000L) checkUpdate(quiet = true)
+        addView(ui.notice("공장 초기화한 자녀 폰이 이 QR을 찍으면 KidGuard를 내려받아 관리 권한(Device Owner)까지 등록합니다. 계정을 추가하기 전에 진행되므로 계정 문제로 실패하지 않습니다.", Tone.INFO, "📲"))
+        val qr = runCatching { enrollQr() }.getOrNull()
+        if (qr == null) {
+            addView(ui.notice(if (!kidguard.core.UpdateManifest.validRepo(updateRepo()))
+                "이 앱은 릴리스 주소가 없는 빌드(직접 빌드한 앱)라 QR을 만들 수 없습니다. 릴리스의 kidguard-provisioning-qr.png를 쓰거나 PC(adb)로 등록하세요."
+                else "이 앱의 서명 정보를 읽지 못해 QR을 만들 수 없습니다. '릴리스 정보 다시 확인'을 누르거나, 릴리스의 kidguard-provisioning-qr.png를 쓰세요.", Tone.WARNING, "⚠️"))
+        } else addView(ui.card {
+            gravity = Gravity.CENTER_HORIZONTAL
+            addView(android.widget.ImageView(this@MainActivity).apply { setImageBitmap(qrBitmap(qr.json, 720)); adjustViewBounds = true },
+                LinearLayout.LayoutParams(ui.dp(280), ui.dp(280)))
+            addView(ui.caption(listOfNotNull(
+                qr.version?.let { "KidGuard $it" } ?: "최신 릴리스",
+                if (wifi.ssid.isNotEmpty()) "Wi-Fi '${wifi.ssid}' 포함" else "Wi-Fi 없음 (자녀 폰에서 직접 연결)",
+                if (qr.checksumFromRelease) "서명: 릴리스 정보" else "서명: 이 앱과 같은 키",
+            ).joinToString(" · ")).apply { gravity = Gravity.CENTER; setPadding(0, ui.dp(8), 0, 0) })
+        })
+
+        addView(ui.card {
+            addView(ui.heading("사용 순서"))
+            addView(ui.body("1. 자녀 폰을 공장 초기화합니다 (설정 → 일반 → 초기화 → 기기 전체 초기화).\n" +
+                "2. 초기화 후 첫 '시작' 화면의 빈 곳을 6번 빠르게 누릅니다. QR 리더가 열립니다 (처음이면 리더를 내려받느라 Wi-Fi 연결을 먼저 묻기도 합니다).\n" +
+                "3. 이 화면의 QR을 찍습니다.\n" +
+                "4. 자녀 폰의 안내에 따라 진행합니다. KidGuard를 내려받아 관리 권한을 등록합니다.\n" +
+                "5. 기본 설정이 끝나면 자녀 폰에 KidGuard가 열리고 처음 설정 4단계가 이어집니다. 2단계에서 이 앱으로 연결 QR을 찍습니다.").apply { setPadding(0, ui.dp(6), 0, 0) })
+        })
+
+        addView(ui.sectionLabel("Wi-Fi (선택)"))
+        addView(ui.card {
+            addView(ui.body("넣으면 자녀 폰이 이 Wi-Fi에 자동으로 연결해 KidGuard를 내려받습니다. 비우면 자녀 폰 화면에서 직접 연결합니다."))
+            val ssid = ui.field("Wi-Fi 이름", "우리집 Wi-Fi", wifi.ssid)
+            val pass = ui.field("Wi-Fi 비밀번호", "", wifi.password,
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD, "저장하지 않습니다. 이 화면을 닫으면 다시 넣어야 합니다.")
+            addView(ssid.view); addView(pass.view)
+            var security = wifi.security
+            lateinit var chips: android.view.ViewGroup
+            fun drawChips() {
+                chips.removeAllViews()
+                ProvisioningQr.Security.values().forEach { s -> chips.addView(ui.chip(s.label, s == security) { security = s; drawChips() }) }
+            }
+            chips = ui.chips(emptyList()); drawChips()
+            addView(ui.caption("보안 방식").apply { setPadding(ui.dp(2), ui.dp(12), 0, 0) })
+            addView(chips)
+            addView(ui.notice("Wi-Fi 비밀번호가 QR 안에 그대로 들어갑니다. QR을 찍는 동안 다른 사람이 보지 않게 하고, 등록이 끝나면 이 화면을 닫으세요. (이 앱은 화면 캡처를 막습니다)", Tone.WARNING, "🔑"))
+            addView(ui.buttons(
+                ui.button("QR에 넣기") { wifi = ProvisioningQr.Wifi(ssid.value, pass.edit.text.toString(), security); nav.replace(enrollQrScreen()) },
+                ui.button("빼기", ButtonStyle.SECONDARY) { wifi = ProvisioningQr.Wifi("", "", ProvisioningQr.Security.WPA); nav.replace(enrollQrScreen()) },
+            ))
+        })
+
+        addView(ui.card {
+            addView(ui.heading("안 될 때"))
+            addView(ui.body("• QR 리더가 안 열림: 첫 화면(언어 선택)에서만 됩니다. 한 곳을 빠르게 6번 누르세요. 다음 화면으로 넘어갔다면 다시 초기화하세요.\n" +
+                "• 체크섬(서명) 오류: QR이 가리키는 앱과 서명이 다릅니다. '릴리스 정보 다시 확인' 후 새 QR을 찍으세요. 고정 서명 키 없이 만든 릴리스는 릴리스마다 QR이 바뀝니다.\n" +
+                "• 다운로드 실패: 자녀 폰이 인터넷에 연결됐는지, 릴리스 저장소가 공개인지 확인하세요.\n" +
+                "• 그래도 안 되면 PC(adb)로 등록합니다 (VERIFY.md 1단계).").apply { setPadding(0, ui.dp(6), 0, 0) })
+        })
+        addView(ui.button("릴리스 정보 다시 확인", ButtonStyle.SECONDARY) { if (!updateBusy) checkUpdate(quiet = true) })
+    }
+
+    private fun qrBitmap(text: String, size: Int): android.graphics.Bitmap {
+        val m = com.google.zxing.qrcode.QRCodeWriter().encode(text, com.google.zxing.BarcodeFormat.QR_CODE, size, size,
+            mapOf(com.google.zxing.EncodeHintType.CHARACTER_SET to "UTF-8", com.google.zxing.EncodeHintType.MARGIN to 2))
+        val px = IntArray(size * size) { i -> if (m[i % size, i / size]) android.graphics.Color.BLACK else android.graphics.Color.WHITE }
+        return android.graphics.Bitmap.createBitmap(px, size, size, android.graphics.Bitmap.Config.ARGB_8888)
     }
 
     private data class Quad(val first: String, val second: String, val third: Tone, val fourth: String)

@@ -206,4 +206,42 @@ class ChildScreensTest {
         val a = Robolectric.buildActivity(LockScreenActivity::class.java).setup().get()
         Shot.screen(a, "child-32-lock-screen-paused")
     }
+
+    @Test fun qrProvisioning() {
+        val dpm = context.getSystemService(DevicePolicyManager::class.java)
+        // 1. Android 가 관리 방식을 물으면 Device Owner(기기 전체 관리)로 답한다
+        val mode = Robolectric.buildActivity(ProvisioningActivity::class.java,
+            android.content.Intent(DevicePolicyManager.ACTION_GET_PROVISIONING_MODE)
+                .putIntegerArrayListExtra(DevicePolicyManager.EXTRA_PROVISIONING_ALLOWED_PROVISIONING_MODES,
+                    arrayListOf(DevicePolicyManager.PROVISIONING_MODE_MANAGED_PROFILE, DevicePolicyManager.PROVISIONING_MODE_FULLY_MANAGED_DEVICE)))
+            .setup().get()
+        val result = shadowOf(mode)
+        org.junit.Assert.assertEquals(android.app.Activity.RESULT_OK, result.resultCode)
+        org.junit.Assert.assertEquals(DevicePolicyManager.PROVISIONING_MODE_FULLY_MANAGED_DEVICE,
+            result.resultIntent.getIntExtra(DevicePolicyManager.EXTRA_PROVISIONING_MODE, -1))
+        org.junit.Assert.assertTrue(result.resultIntent.getBooleanExtra(DevicePolicyManager.EXTRA_PROVISIONING_LEAVE_ALL_SYSTEM_APPS_ENABLED, false))
+        org.junit.Assert.assertTrue(mode.isFinishing)
+
+        // 2. 등록 완료 안내 화면 ('계속'을 누르면 기본 설정으로 돌아간다)
+        shadowOf(dpm).setDeviceOwner(KidGuardAdminReceiver.component(context))
+        val compliance = Robolectric.buildActivity(ProvisioningActivity::class.java,
+            android.content.Intent(DevicePolicyManager.ACTION_ADMIN_POLICY_COMPLIANCE)).setup().get()
+        Shot.screen(compliance, "child-35-qr-provisioned")
+        org.junit.Assert.assertTrue(store.continueSetup)
+        @Suppress("DEPRECATION") compliance.onBackPressed()
+        org.junit.Assert.assertEquals(android.app.Activity.RESULT_OK, shadowOf(compliance).resultCode)
+
+        // 3. 기본 설정이 끝난 뒤 KidGuard 를 열면 처음 설정 1단계가 바로 나온다 (한 번만)
+        KidGuardAdminReceiver().onProfileProvisioningComplete(context, android.content.Intent(android.app.admin.DeviceAdminReceiver.ACTION_PROFILE_PROVISIONING_COMPLETE))
+        val a = launch()
+        org.junit.Assert.assertEquals("처음 설정", a.nav.current?.title)
+        org.junit.Assert.assertFalse(store.continueSetup)
+        org.junit.Assert.assertEquals("KidGuard", launch().nav.current?.title)
+    }
+
+    @Test fun adbRegistrationDoesNotJumpIntoSetup() {
+        // adb 로 등록하면 onProfileProvisioningComplete 가 오지 않으므로 지금처럼 첫 화면에서 시작한다
+        shadowOf(context.getSystemService(DevicePolicyManager::class.java)).setDeviceOwner(KidGuardAdminReceiver.component(context))
+        org.junit.Assert.assertEquals("KidGuard", launch().nav.current?.title)
+    }
 }

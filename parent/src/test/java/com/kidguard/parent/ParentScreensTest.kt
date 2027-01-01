@@ -135,4 +135,49 @@ class ParentScreensTest {
         val a = launch()
         Shot.screen(a, "parent-22-home-waiting")
     }
+
+    private val checksum = kidguard.core.ProvisioningQr.signatureChecksum("cert".toByteArray())
+
+    /** 화면의 QR 이미지를 읽어 JSON 을 꺼낸다 (실제로 찍을 수 있는 QR 인지 확인). */
+    private fun readQr(v: android.view.View): String? {
+        if (v is android.widget.ImageView) {
+            val b = (v.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap ?: return null
+            val px = IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }
+            val bin = com.google.zxing.BinaryBitmap(com.google.zxing.common.HybridBinarizer(com.google.zxing.RGBLuminanceSource(b.width, b.height, px)))
+            return com.google.zxing.qrcode.QRCodeReader().decode(bin, mapOf(com.google.zxing.DecodeHintType.CHARACTER_SET to "UTF-8")).text
+        }
+        if (v is android.view.ViewGroup) for (i in 0 until v.childCount) readQr(v.getChildAt(i))?.let { return it }
+        return null
+    }
+
+    @Test fun enrollQr() {
+        val a = launch()
+        a.repoOverride = "me/KidGuard"
+        a.ownChecksumOverride = checksum
+        // 릴리스 정보를 모르면: 최신 릴리스 고정 주소 + 이 앱의 서명
+        var qr = a.enrollQr()!!
+        org.junit.Assert.assertEquals(kidguard.core.ProvisioningQr.json(kidguard.core.ProvisioningQr.latestChildUrl("me/KidGuard"), checksum), qr.json)
+        org.junit.Assert.assertFalse(qr.checksumFromRelease)
+        // 릴리스 정보에 서명이 있으면: 그 버전의 파일 + 릴리스의 서명
+        val releaseChecksum = kidguard.core.ProvisioningQr.signatureChecksum("release".toByteArray())
+        store.updateManifestText = "tag=v0.8-poc\nversionName=0.8-poc\nversionCode=20\nchild.file=kidguard-child-v0.8-poc.apk\nchild.sha256=$SHA\n" +
+            "parent.file=kidguard-parent-v0.8-poc.apk\nparent.sha256=$SHA\nchild.signature=$releaseChecksum"
+        store.updateCheckedAt = System.currentTimeMillis()
+        qr = a.enrollQr()!!
+        org.junit.Assert.assertTrue(qr.json, qr.json.contains("https://github.com/me/KidGuard/releases/download/v0.8-poc/kidguard-child-v0.8-poc.apk"))
+        org.junit.Assert.assertTrue(qr.json.contains(releaseChecksum))
+        org.junit.Assert.assertTrue(qr.checksumFromRelease)
+
+        a.nav.push(a.enrollQrScreen())
+        Shot.screen(a, "parent-30-enroll-qr")
+        org.junit.Assert.assertEquals(qr.json, readQr(a.window.decorView))
+    }
+
+    @Test fun enrollQrWithoutRepo() {
+        // 직접 빌드한 앱(업데이트 주소 없음): QR 대신 안내
+        val a = launch()
+        org.junit.Assert.assertNull(a.enrollQr())
+        a.nav.push(a.enrollQrScreen())
+        Shot.screen(a, "parent-31-enroll-qr-no-repo")
+    }
 }

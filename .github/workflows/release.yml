@@ -20,6 +20,9 @@
 #       Secrets   에 KIDGUARD_RELEASE_TOKEN = 그 저장소에 Contents 쓰기 권한이 있는 토큰(fine-grained)
 #     을 넣는다. 릴리스가 이 저장소와 배포용 저장소 모두에 올라가고, 앱은 배포용 저장소에서 받는다.
 #
+# 자녀 폰 등록 QR (PC 없이 등록): 릴리스마다 kidguard-child.apk(버전 없는 이름), kidguard-provisioning-qr.png/.json 을 함께 올린다.
+#   QR 은 "최신 릴리스" 고정 주소와 자녀 폰 앱 서명 인증서의 SHA-256 을 담는다. 고정 서명 키가 없으면 릴리스마다 QR 이 바뀐다.
+#
 # 인터넷 제어 (선택): Variables 에 KIDGUARD_FIREBASE_URL = Firebase 실시간 데이터베이스 주소
 #   (예: https://kidguard-xxxx-default-rtdb.asia-southeast1.firebasedatabase.app). 없으면 문자로만 제어한다.
 #   보안 규칙은 firebase/database.rules.json 을 Firebase 콘솔에 붙여 넣는다 (README "인터넷 제어").
@@ -109,8 +112,22 @@ jobs:
         run: |
           mkdir out
           cp app/build/outputs/apk/debug/app-debug.apk "out/kidguard-child-$TAG.apk"
+          # 자녀 폰 등록 QR 이 가리키는 버전 없는 이름 (releases/latest/download/kidguard-child.apk)
+          cp app/build/outputs/apk/debug/app-debug.apk out/kidguard-child.apk
           cp parent/build/outputs/apk/debug/parent-debug.apk "out/kidguard-parent-$TAG.apk"
-          (cd out && sha256sum *.apk > SHA256SUMS.txt)
+
+          # 자녀 폰 등록 QR: 서명 인증서 SHA-256 → JSON(core 의 ProvisioningQr) → PNG
+          BT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          CERT=$("$BT/apksigner" verify --print-certs out/kidguard-child.apk | grep -m1 'Signer #1 certificate SHA-256 digest' | awk '{print $NF}')
+          if [ -z "$CERT" ]; then echo "::error::자녀 폰 앱의 서명 인증서를 읽지 못했습니다"; exit 1; fi
+          ./gradlew --no-daemon -q :core:provisioningJson -PqrUrl="https://github.com/$UPDATE_REPO/releases/latest/download/kidguard-child.apk" \
+            -PqrCertSha256="$CERT" -PqrOut="$PWD/out/kidguard-provisioning-qr.json"
+          SIGNATURE=$(grep -o '"android.app.extra.PROVISIONING_DEVICE_ADMIN_SIGNATURE_CHECKSUM":"[^"]*"' out/kidguard-provisioning-qr.json | cut -d'"' -f4)
+          sudo apt-get install -y -qq qrencode >/dev/null
+          qrencode -o out/kidguard-provisioning-qr.png -s 8 -m 4 -l M < out/kidguard-provisioning-qr.json
+          echo "SIGNATURE=$SIGNATURE" >> "$GITHUB_ENV"
+
+          (cd out && sha256sum *.apk kidguard-provisioning-qr.* > SHA256SUMS.txt)
           CHILD="kidguard-child-$TAG.apk"; PARENT="kidguard-parent-$TAG.apk"
           {
             echo "tag=$TAG"
@@ -120,20 +137,25 @@ jobs:
             echo "child.sha256=$(sha256sum "out/$CHILD" | cut -d' ' -f1)"
             echo "parent.file=$PARENT"
             echo "parent.sha256=$(sha256sum "out/$PARENT" | cut -d' ' -f1)"
+            echo "child.signature=$SIGNATURE"
           } > out/kidguard-version.properties
           cat out/kidguard-version.properties
           if [ "$SIGNING" = fixed ]; then
             SIGN_NOTE="모든 버전과 같은 **고정 키**로 서명했습니다. 이전 버전 위에 업데이트할 수 있습니다."
           else
-            SIGN_NOTE="⚠️ **임시 키**로 서명했습니다. 다음 버전으로 업데이트할 수 없으니 시험용으로만 쓰세요 (README의 '자동 릴리스' 참고)."
+            SIGN_NOTE="⚠️ **임시 키**로 서명했습니다. 다음 버전으로 업데이트할 수 없으니 시험용으로만 쓰세요 (README의 '자동 릴리스' 참고). **자녀 폰 등록 QR도 릴리스마다 바뀝니다** (예전에 인쇄한 QR은 다음 릴리스부터 체크섬 오류)."
           fi
           {
             echo "기술 검증(PoC)용 빌드입니다. **여분의 삼성 폰에서만** 시험하세요. 설치·검증 방법은 저장소의 \`VERIFY.md\`를 보세요."
             echo
             echo "| 파일 | 설치할 폰 |"
             echo "|---|---|"
-            echo "| \`kidguard-child-$TAG.apk\` | **자녀 폰** (처음에는 adb로 설치 후 관리 권한 등록) |"
+            echo "| \`kidguard-child-$TAG.apk\` | **자녀 폰** (PC(adb)로 설치 후 관리 권한 등록) |"
             echo "| \`kidguard-parent-$TAG.apk\` | **보호자 폰** (Android, 파일을 열어 설치) |"
+            echo "| \`kidguard-child.apk\` | 자녀 폰 앱과 같은 파일 (등록 QR이 받는 버전 없는 이름) |"
+            echo "| \`kidguard-provisioning-qr.png\` | **자녀 폰 등록 QR** (PC 없이 등록). 공장 초기화한 자녀 폰의 첫 화면을 6번 누르고 찍습니다 |"
+            echo
+            echo "**PC 없이 자녀 폰 등록**: 보호자 앱 \`기타 → 자녀 폰 등록 QR\`(Wi-Fi 넣기 가능)이나 \`kidguard-provisioning-qr.png\`를 씁니다. 자세한 순서는 \`VERIFY.md\` 1단계의 'QR로 등록'."
             echo
             echo "이미 설치했다면 앱 안에서 업데이트할 수 있습니다: 보호자 앱 \`기타 → 앱 업데이트\` (이 앱 / 자녀 폰). \`kidguard-version.properties\`는 앱이 새 버전을 확인하는 파일입니다."
             echo
@@ -151,7 +173,7 @@ jobs:
             echo "::error::릴리스 $TAG 가 이미 있습니다. 다른 태그 이름을 쓰세요."; exit 1
           fi
           # 시험판(prerelease)으로 올리면 "최신 릴리스" 주소에 잡히지 않아 앱이 새 버전을 찾지 못한다
-          gh release create "$TAG" out/*.apk out/SHA256SUMS.txt out/kidguard-version.properties \
+          gh release create "$TAG" out/*.apk out/kidguard-provisioning-qr.* out/SHA256SUMS.txt out/kidguard-version.properties \
             --target "$GITHUB_SHA" --title "$TAG (기술 검증용)" --notes-file out/notes.md --latest
 
       - name: Publish to the update repository
@@ -165,5 +187,5 @@ jobs:
           if gh release view "$TAG" -R "$UPDATE_REPO" >/dev/null 2>&1; then
             echo "::error::$UPDATE_REPO 에 릴리스 $TAG 가 이미 있습니다."; exit 1
           fi
-          gh release create "$TAG" -R "$UPDATE_REPO" out/*.apk out/SHA256SUMS.txt out/kidguard-version.properties \
+          gh release create "$TAG" -R "$UPDATE_REPO" out/*.apk out/kidguard-provisioning-qr.* out/SHA256SUMS.txt out/kidguard-version.properties \
             --title "$TAG (기술 검증용)" --notes-file out/notes.md --latest
