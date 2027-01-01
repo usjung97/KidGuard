@@ -274,9 +274,9 @@ class MainActivity : Activity() {
         })
         addView(ui.card {
             addView(ui.heading("자녀 폰 (KidGuard)"))
-            addView(ui.fact("자녀 폰 버전", store.lastStatus?.version ?: "알 수 없음"))
+            addView(ui.fact("자녀 폰 버전", store.kidVersion ?: "알 수 없음"))
             addView(ui.body("자녀 폰이 직접 새 버전을 받아 확인 창 없이 설치합니다. 자녀 폰이 Wi-Fi나 데이터에 연결돼 있어야 하고, 끝나면 '업데이트 완료' 문자가 옵니다. 설정은 그대로 남습니다.").apply { setPadding(0, ui.dp(8), 0, ui.dp(4)) })
-            if (store.lastStatus?.version == null) addView(ui.caption("버전은 '지금 상태 확인'을 하면 보입니다 (0.4 이전 버전은 표시되지 않음).").apply { setPadding(0, 0, 0, ui.dp(4)) })
+            if (store.kidVersion == null) addView(ui.caption("버전은 '지금 상태 확인'을 하면 보입니다 (0.4 이전 버전은 표시되지 않음).").apply { setPadding(0, 0, 0, ui.dp(4)) })
             addView(ui.button("자녀 폰 업데이트", ButtonStyle.SECONDARY) {
                 Dialogs.confirm(this@MainActivity, "자녀 폰 업데이트", "자녀 폰에 새 버전을 받아 설치하라는 문자를 보냅니다. 설치하는 동안 자녀 폰의 KidGuard가 잠시 다시 시작됩니다.", "보내기") { send("UPDATE") }
             })

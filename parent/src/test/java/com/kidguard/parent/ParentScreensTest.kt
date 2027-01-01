@@ -86,6 +86,10 @@ class ParentScreensTest {
         Shot.screen(a, "parent-06-home-update")
         a.updateMessage = true to "내려받는 중… 40%"
         a.nav.push(a.updateScreen()); Shot.screen(a, "parent-27-update")
+        // 자녀 폰 업데이트 완료 알림이 오면 상태 확인 없이도 새 버전이 보인다
+        org.junit.Assert.assertEquals("0.4-poc", store.kidVersion)
+        Link.onReply(app, "[KidGuard] UPDATE: 완료 0.4-poc → 0.5-poc")
+        org.junit.Assert.assertEquals("0.5-poc", store.kidVersion)
     }
 
     @Test fun smsPermissionMissing() {

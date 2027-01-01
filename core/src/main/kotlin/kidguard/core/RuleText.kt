@@ -198,6 +198,10 @@ object ReplyParser {
         }
     }
 
+    /** 자녀 폰의 업데이트 완료 알림("UPDATE: 완료 0.5-poc → 0.6-poc")에서 새 버전. 아니면 null. */
+    fun updatedVersion(text: String): String? =
+        Regex("UPDATE:\\s*완료\\s+\\S+\\s*→\\s*(\\S+)").find(text)?.groupValues?.get(1)
+
     /** 자녀 폰 답장을 사람이 읽는 말로. 상태 문자는 요약해서. */
     fun describeReply(text: String): String {
         KidStatus.parse(text)?.let { s ->

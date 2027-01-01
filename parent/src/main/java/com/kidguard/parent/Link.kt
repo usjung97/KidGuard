@@ -52,6 +52,12 @@ class ParentStore private constructor(private val prefs: SharedPreferences) {
         set(v) = prefs.edit().putLong("status_at", v).apply()
     val lastStatus: KidStatus? get() = KidStatus.parse(lastStatusText)
 
+    /** 자녀 폰 앱 버전: 업데이트 완료 알림이 상태 문자보다 새로우면 그 버전. */
+    var kidVersionFromUpdate: String?
+        get() = prefs.getString("kid_version_update", null)?.takeIf { prefs.getLong("kid_version_update_at", 0) > lastStatusAt }
+        set(v) = prefs.edit().putString("kid_version_update", v).putLong("kid_version_update_at", System.currentTimeMillis()).apply()
+    val kidVersion: String? get() = kidVersionFromUpdate ?: lastStatus?.version
+
     /** 앱 업데이트: 마지막으로 받은 최신 릴리스 정보와 확인 시각. */
     var updateManifestText: String
         get() = prefs.getString("update_manifest", "")!!
@@ -207,6 +213,7 @@ object Link {
         store.lastReplyAt = now
         store.addLog(ParentStore.Entry(now, false, text, net))
         if (text.contains("폰시각")) { store.lastStatusText = text; store.lastStatusAt = now }
+        ReplyParser.updatedVersion(text)?.let { store.kidVersionFromUpdate = it } // 업데이트가 끝나면 바로 새 버전 표시
         remember(store, text, now)
         store.awaiting = null
 

@@ -89,6 +89,8 @@ class RuleTextTest {
         assertEquals("상태 확인", c("KG STATUS"))
         assertEquals("연결 복구 취소", c("KG RECOVER CANCEL"))
         assertEquals("앱 업데이트", c("KG UPDATE"))
+        assertEquals("0.6-poc", ReplyParser.updatedVersion("[KidGuard] UPDATE: 완료 0.5-poc → 0.6-poc"))
+        assertEquals(null, ReplyParser.updatedVersion("[KidGuard] UPDATE: 0.5-poc → 0.6-poc 설치 중"))
         assertEquals("앱 업데이트: 0.3-poc → 0.4-poc 설치 중", ReplyParser.describeReply("[KidGuard] UPDATE: 0.3-poc → 0.4-poc 설치 중"))
         assertEquals("상태 확인", c("KG ●●●●●● STATUS"))
         assertEquals("비상 코드로 관리 모드 열기", c("KG ●●●●●-●●●●●"))

@@ -183,7 +183,8 @@
 1. [Firebase 콘솔](https://console.firebase.google.com)에서 **프로젝트 추가** (이름 예: kidguard, Google 애널리틱스는 꺼도 됨).
 2. 왼쪽 **빌드 → Realtime Database → 데이터베이스 만들기** → 위치 **싱가포르(asia-southeast1)** → **잠금 모드로 시작**.
 3. **규칙** 탭에 저장소의 [`firebase/database.rules.json`](firebase/database.rules.json) 내용을 그대로 붙여 넣고 **게시**.
-4. **데이터** 탭 위쪽의 주소를 복사합니다 (예: `https://kidguard-xxxx-default-rtdb.asia-southeast1.firebasedatabase.app`).
+4. **데이터** 탭 위쪽(🔗 아이콘 옆)의 **데이터베이스 주소**를 복사합니다 (예: `https://kidguard-xxxx-default-rtdb.asia-southeast1.firebasedatabase.app`, 미국이면 `https://kidguard-xxxx-default-rtdb.firebaseio.com`).
+   브라우저 주소창의 `https://console.firebase.google.com/...` 주소가 **아닙니다**. 그 주소를 넣으면 앱이 인터넷 제어를 끄고 문자로만 보냅니다.
 5. GitHub 저장소 **Settings → Secrets and variables → Actions → Variables 탭 → New repository variable**: 이름 `KIDGUARD_FIREBASE_URL`, 값은 4번의 주소.
 6. 새 릴리스를 실행하고 **두 앱 모두** 새 버전으로 업데이트합니다 (주소가 앱 안에 들어갑니다).
 
