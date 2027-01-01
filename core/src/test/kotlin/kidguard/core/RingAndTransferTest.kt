@@ -1,0 +1,59 @@
+package kidguard.core
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class RingAndTransferTest {
+    private fun p(s: String) = Command.parse(s.split(" "))
+
+    @Test fun `ring options`() {
+        assertEquals(Command.Ring(30, RingMode.SOUND), p("RING"))
+        assertEquals(Command.Ring(60, RingMode.SOUND), p("RING 60"))
+        assertEquals(Command.Ring(10, RingMode.VIBRATE), p("ring 10 vibrate"))
+        assertEquals(Command.Ring(30, RingMode.BOTH), p("RING BOTH"))
+        assertEquals(Command.RingStop, p("RING STOP"))
+        assertEquals(Command.RingStop, p("RING OFF"))
+        assertNull(p("RING 2"))
+        assertNull(p("RING 301"))
+        assertNull(p("RING LOUD"))
+        assertNull(p("RING 10 SOUND X"))
+    }
+
+    @Test fun `ring is described in korean`() {
+        assertEquals("알람 울리기 (60초 · 진동)", ReplyParser.describeCommand("KG 123456 RING 60 VIBRATE"))
+        assertEquals("알람 울리기 (30초 · 소리)", ReplyParser.describeCommand("RING"))
+        assertEquals("알람 멈추기", ReplyParser.describeCommand("RING STOP"))
+        assertEquals("RING STOP", ReplyParser.parse("[KidGuard] RING STOP: 멈췄습니다").verb)
+        assertEquals("새 비상 코드 (보호자 앱으로)", ReplyParser.describeCommand("MASTER NEW APP"))
+    }
+
+    @Test fun `master new app`() {
+        assertEquals(Command.MasterNew(toApp = true), p("MASTER NEW APP"))
+        assertEquals(Command.MasterNew(), p("MASTER NEW"))
+        assertNull(p("MASTER NEW MAIL"))
+    }
+
+    @Test fun `codes move by encrypted qr`() {
+        val secret = Totp.newSecret()
+        val (codes, book) = MasterCodes.generate()
+        val qr = MasterTransfer.qr(secret, codes, 1_000L)
+        assertTrue(MasterTransfer.isQr(qr))
+        codes.forEach { assertTrue(it.replace("-", "") !in qr) }
+        val opened = MasterTransfer.openQr(secret, qr)!!
+        assertEquals(codes, opened)
+        assertEquals(0, MasterCodes.match(opened[0], book))
+        assertNull(MasterTransfer.openQr(Totp.newSecret(), qr))
+        assertNull(MasterTransfer.openQr(secret, "otpauth://totp/x?secret=AAAA"))
+    }
+
+    @Test fun `codes message and share text`() {
+        val (codes, _) = MasterCodes.generate()
+        assertEquals(codes, MasterTransfer.parse(MasterTransfer.message(codes)))
+        assertNull(MasterTransfer.parse("[KidGuard] STATUS: ok"))
+        assertNull(MasterTransfer.parse(MasterTransfer.MESSAGE_PREFIX + "hello"))
+        val t = MasterTransfer.shareText(codes, "2027-01-01")
+        assertTrue(t.contains("8. ${codes[7]}"))
+    }
+}

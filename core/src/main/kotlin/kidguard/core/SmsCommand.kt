@@ -24,7 +24,13 @@ sealed class Command(val verb: String) {
     data class AllowDomain(val domain: String) : Command("ALLOW")
     data class DenyDomain(val domain: String) : Command("DENY")
     data object Sites : Command("SITES")
-    data object Ring : Command("RING")
+    /**
+     * 알람 울리기: [seconds] 초 동안 [mode] (소리·진동·둘 다). "RING" 만 보내면 30초 동안 소리.
+     * 예: "RING 60 VIBRATE", "RING 10 BOTH".
+     */
+    data class Ring(val seconds: Int = DEFAULT_RING_SECONDS, val mode: RingMode = RingMode.SOUND) : Command("RING")
+    /** 울리고 있는 알람을 멈춘다. */
+    data object RingStop : Command("RING STOP")
     data object Status : Command("STATUS")
     /** 모든 제한을 풀고 Device Owner를 해제한다. 기술 검증 중 기기를 되돌리기 위한 비상 탈출구. */
     data object Release : Command("RELEASE")
@@ -39,8 +45,11 @@ sealed class Command(val verb: String) {
     data class Report(val minuteOfDay: Int) : Command("REPORT")
     /** 남은 마스터키를 모두 없앤다 (적어 둔 종이를 잃어버렸을 때). 새로 만드는 건 폰 화면에서만. */
     data object MasterOff : Command("MASTER OFF")
-    /** 새 마스터키를 만들어 부모 이메일로만 보낸다 (화면에 표시하지 않음). 메일이 실패하면 이전 키 유지. */
-    data object MasterNew : Command("MASTER NEW")
+    /**
+     * 새 마스터키를 만들어 보낸다 (자녀 폰 화면에는 표시하지 않음). 보내지 못하면 이전 키 유지.
+     * [toApp] 이 false 면 보호자 이메일로, true 면 인터넷 제어로 보호자 앱에 암호화해 보낸다 ("MASTER NEW APP").
+     */
+    data class MasterNew(val toApp: Boolean = false) : Command("MASTER NEW")
     /** 이 앱을 VPN 필터에서 뺀다 (금융 앱, 삼성페이 등). 그 앱은 필터 없이 인터넷을 쓴다. */
     data class ExemptAdd(val pkg: String) : Command("EXEMPT ADD")
     data class ExemptDel(val pkg: String) : Command("EXEMPT DEL")
@@ -72,6 +81,9 @@ sealed class Command(val verb: String) {
         const val MAX_PAUSE_MINUTES = 720
         const val MAX_ACCOUNT_MINUTES = 60
         const val MAX_SUSPEND_MINUTES = 1440
+        const val DEFAULT_RING_SECONDS = 30
+        const val MIN_RING_SECONDS = 5
+        const val MAX_RING_SECONDS = 300
 
         /** "OPEN 30" 같은 명령 부분을 해석한다. 이해할 수 없으면 null. */
         fun parse(tokens: List<String>): Command? {
@@ -84,7 +96,7 @@ sealed class Command(val verb: String) {
                 "LOCK" -> noArg(Lock)
                 "CLOSE" -> noArg(CloseInternet)
                 "SITES" -> noArg(Sites)
-                "RING" -> noArg(Ring)
+                "RING" -> parseRing(args)
                 "STATUS" -> noArg(Status)
                 "UPDATE" -> noArg(Update)
                 "RELEASE" -> noArg(Release)
@@ -122,9 +134,10 @@ sealed class Command(val verb: String) {
                         else -> null
                     }
                 }
-                "MASTER" -> when (args.singleOrNull()?.uppercase()) {
+                "MASTER" -> when (args.joinToString(" ").uppercase()) {
                     "OFF" -> MasterOff
-                    "NEW" -> MasterNew
+                    "NEW" -> MasterNew()
+                    "NEW APP" -> MasterNew(toApp = true)
                     else -> null
                 }
                 "RULE" -> when (args.firstOrNull()?.uppercase()) {
@@ -138,6 +151,35 @@ sealed class Command(val verb: String) {
             }
         }
     }
+}
+
+/** 알람 방식. */
+enum class RingMode(val word: String, val label: String, val sound: Boolean, val vibrate: Boolean) {
+    SOUND("SOUND", "소리", true, false),
+    VIBRATE("VIBRATE", "진동", false, true),
+    BOTH("BOTH", "소리와 진동", true, true);
+
+    companion object {
+        fun of(word: String) = entries.firstOrNull { it.word == word.uppercase() }
+    }
+}
+
+/** "RING", "RING 60", "RING 60 VIBRATE", "RING VIBRATE", "RING STOP". */
+private fun parseRing(args: List<String>): Command? {
+    if (args.isEmpty()) return Command.Ring()
+    if (args.size == 1 && args[0].uppercase() in setOf("STOP", "OFF")) return Command.RingStop
+    if (args.size > 2) return null
+    var seconds = Command.DEFAULT_RING_SECONDS
+    var mode = RingMode.SOUND
+    for ((i, a) in args.withIndex()) {
+        val n = a.toIntOrNull()
+        when {
+            n != null && i == 0 -> seconds = n.takeIf { it in Command.MIN_RING_SECONDS..Command.MAX_RING_SECONDS } ?: return null
+            RingMode.of(a) != null -> mode = RingMode.of(a)!!
+            else -> return null
+        }
+    }
+    return Command.Ring(seconds, mode)
 }
 
 /** 문자 관리 모드 상태. 앱이 저장해 두었다가 다음 문자 때 넘겨준다. */
@@ -188,14 +230,16 @@ object SmsGate {
         ALLOW 도메인 / DENY 도메인 / SITES
         BONUS 분 / PAUSE 분 (0=취소)
         RULES / RULE ADD 규칙 / RULE DEL 번호
-        REPORT HH:MM|OFF / STATUS / RING / LOCK
+        REPORT HH:MM|OFF / STATUS / LOCK
+        RING [초] [SOUND|VIBRATE|BOTH] / RING STOP: 알람 울리기/멈추기
         APPLIST: 설치된 앱 / BLOCKED: 최근 차단된 사이트
         EXEMPT ADD 패키지 / EXEMPT DEL 패키지 / EXEMPTS: 필터 제외 앱
         ACCOUNTS 분: 계정 추가 허용 (0=닫기)
         SUSPEND 분|ALL: 보호 기능 일시 해제 / RESUME: 다시 켜기
         RECOVER: 연결 키 분실 복구 요청 (24시간 뒤) / RECOVER CANCEL: 취소
         UPDATE: 새 버전 받아 설치 (인터넷 필요)
-        MASTER NEW: 새 마스터키를 이메일로 / MASTER OFF: 모두 없애기
+        MASTER NEW: 새 마스터키를 이메일로 / MASTER NEW APP: 보호자 앱으로 (인터넷 제어)
+        MASTER OFF: 모두 없애기
         END: 관리 모드 닫기
     """.trimIndent()
 

@@ -10,6 +10,13 @@
     <uses-permission android:name="android.permission.SEND_SMS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 알람 울리기의 진동 -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- 사용 시간 규칙·지금 잠그기를 제때 풀고 걸기 위한 정확한 알람 (스토어 배포가 아니므로 USE_EXACT_ALARM 사용) -->
+    <uses-permission
+        android:name="android.permission.SCHEDULE_EXACT_ALARM"
+        android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <!-- 설치된 앱 목록과 필터 제외 앱 지정에 필요 (Android 11+ 패키지 공개 범위) -->
     <uses-permission
         android:name="android.permission.QUERY_ALL_PACKAGES"

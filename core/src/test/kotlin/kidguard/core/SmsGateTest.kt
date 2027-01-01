@@ -257,6 +257,7 @@ class SmsGateMasterTest {
         assertTrue(reply(send("KG RELEASE", state = s)).contains("할 수 없습니다"))
         assertTrue(reply(send("KG MASTER OFF", state = s)).contains("할 수 없습니다"))
         assertTrue(reply(send("KG MASTER NEW", state = s)).contains("할 수 없습니다"))
+        assertTrue(reply(send("KG MASTER NEW APP", state = s)).contains("할 수 없습니다"))
         assertTrue(reply(send("KG SUSPEND ALL", state = s)).contains("할 수 없습니다"))
         // 연결 키를 잃은 보호자가 빌린 폰에서 복구를 요청·취소할 수 있어야 한다
         assertEquals(Command.Recover, assertIs<SmsAction.Run>(send("KG RECOVER", state = s).action).command)
@@ -268,7 +269,7 @@ class SmsGateMasterTest {
         val code = Totp.code(secret, Totp.step(t0))
         val s = send("KG $code", from = parents[0]).state
         assertEquals(Command.MasterOff, assertIs<SmsAction.Run>(send("KG MASTER OFF", from = parents[0], state = s).action).command)
-        assertEquals(Command.MasterNew, assertIs<SmsAction.Run>(send("KG master new", from = parents[0], state = s).action).command)
+        assertEquals(Command.MasterNew(), assertIs<SmsAction.Run>(send("KG master new", from = parents[0], state = s).action).command)
     }
 
     @Test fun `strangers still cannot use otp or plain commands`() {

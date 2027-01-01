@@ -24,6 +24,24 @@ class LockScreenActivity : Activity() {
     private lateinit var ui: Ui
     private lateinit var content: LinearLayout
     private var showEmergency = false
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    /**
+     * 화면이 떠 있는 동안 스스로 다시 확인한다: 알람이 늦거나 오지 않아도
+     * (배터리 절약, 잠금 해제 시각의 분 단위 올림) 시간이 지나면 바로 풀리게.
+     */
+    private val recheck = object : Runnable {
+        override fun run() {
+            val app = applicationContext
+            Thread { runCatching { TimeLimits.enforce(app) } }.start()
+            handler.postDelayed(this, nextCheckDelayMs())
+        }
+    }
+
+    private fun nextCheckDelayMs(): Long {
+        val left = Store.get(this).pauseUntil - System.currentTimeMillis()
+        // 지금 잠그기가 곧 끝나면 그 시각 직후에, 아니면 15초마다
+        return if (left in 1..15_000) left + 500 else 15_000
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -42,6 +60,13 @@ class LockScreenActivity : Activity() {
         super.onResume()
         running = this
         refresh()
+        handler.removeCallbacks(recheck)
+        handler.post(recheck) // 화면이 다시 켜졌을 때 이미 끝난 잠금이면 바로 푼다
+    }
+
+    override fun onPause() {
+        handler.removeCallbacks(recheck)
+        super.onPause()
     }
 
     private fun refresh() {
@@ -83,6 +108,8 @@ class LockScreenActivity : Activity() {
     private fun reason(store: Store): String {
         val text = store.lastDecisionText
         return when {
+            store.pauseUntil > System.currentTimeMillis() ->
+                "보호자가 잠갔습니다 · ${java.text.SimpleDateFormat("HH:mm", java.util.Locale.KOREA).format(java.util.Date(store.pauseUntil))}에 풀립니다"
             text.contains("부모가 잠금") || text.contains("보호자가 잠금") -> text.substringAfter("(").removeSuffix(")").let { "보호자가 잠갔습니다 · $it" }
             text.isNotBlank() -> "사용 시간 규칙에 따라 잠겼습니다.\n정해진 시간이 지나면 자동으로 풀립니다."
             else -> "정해진 시간이 지나면 자동으로 풀립니다."
@@ -99,6 +126,7 @@ class LockScreenActivity : Activity() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacks(recheck)
         if (running === this) running = null
         super.onDestroy()
     }

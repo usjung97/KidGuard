@@ -84,7 +84,8 @@ class ChildScreensTest {
         )
         screens.forEach { (name, screen) -> a.nav.push(screen()); Shot.screen(a, name); a.nav.back() }
         a.shownCodes = MasterCodes.generate().first
-        a.nav.push(a.codesScreen()); Shot.screen(a, "child-20-new-codes"); a.nav.back()
+        a.nav.push(a.codesScreen()); Shot.screen(a, "child-20-new-codes")
+        a.nav.push(a.codesQrScreen()); Shot.screen(a, "child-31-codes-qr"); a.nav.back(); a.nav.back()
         a.nav.home()
         a.nav.push(a.emergencyScreen()); Shot.screen(a, "child-23-emergency")
     }
@@ -168,5 +169,14 @@ class ChildScreensTest {
         store.lastDecisionText = "기기잠금 (1번째 규칙)"
         val a = Robolectric.buildActivity(LockScreenActivity::class.java).setup().get()
         Shot.screen(a, "child-30-lock-screen")
+    }
+
+    @Test fun lockScreenPaused() {
+        configure()
+        store.deviceLocked = true
+        store.pauseUntil = System.currentTimeMillis() + 60_000L
+        store.lastDecisionText = "기기잠금, 인터넷차단 (보호자가 잠금 (10:01까지))"
+        val a = Robolectric.buildActivity(LockScreenActivity::class.java).setup().get()
+        Shot.screen(a, "child-32-lock-screen-paused")
     }
 }

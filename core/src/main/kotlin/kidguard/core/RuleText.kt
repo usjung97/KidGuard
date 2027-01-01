@@ -145,7 +145,7 @@ object ReplyParser {
     data class Reply(val verb: String?, val body: String)
 
     private val VERBS = listOf(
-        "RULE ADD", "RULE DEL", "EXEMPT ADD", "EXEMPT DEL", "MASTER NEW", "MASTER OFF", "RECOVER CANCEL",
+        "RULE ADD", "RULE DEL", "EXEMPT ADD", "EXEMPT DEL", "MASTER NEW", "MASTER OFF", "RECOVER CANCEL", "RING STOP",
         "LOCK", "OPEN", "CLOSE", "ALLOW", "DENY", "SITES", "RING", "STATUS", "RELEASE", "BONUS", "PAUSE",
         "RULES", "REPORT", "EXEMPTS", "APPLIST", "BLOCKED", "ACCOUNTS", "SUSPEND", "RESUME", "RECOVER", "UPDATE",
     )
@@ -159,7 +159,7 @@ object ReplyParser {
     /** 명령의 우리말 이름 (기록·답장 표시용). */
     val NAMES = mapOf(
         "OPEN" to "인터넷 열기", "CLOSE" to "인터넷 닫기", "BONUS" to "시간 더 주기", "PAUSE" to "지금 잠그기",
-        "RING" to "알람 울리기", "LOCK" to "화면 끄기", "STATUS" to "상태 확인", "RULES" to "규칙 목록",
+        "RING" to "알람 울리기", "RING STOP" to "알람 멈추기", "LOCK" to "화면 끄기", "STATUS" to "상태 확인", "RULES" to "규칙 목록",
         "RULE ADD" to "규칙 추가", "RULE DEL" to "규칙 지우기", "SITES" to "허용 사이트 목록", "ALLOW" to "사이트 허용",
         "DENY" to "사이트 허용 취소", "BLOCKED" to "막힌 사이트", "EXEMPTS" to "필터 제외 앱 목록",
         "EXEMPT ADD" to "필터에서 빼기", "EXEMPT DEL" to "다시 필터 적용", "APPLIST" to "앱 목록",
@@ -191,6 +191,9 @@ object ReplyParser {
             verb == "SUSPEND" && args.singleOrNull()?.uppercase() == "ALL" -> "$name (다시 켤 때까지)"
             verb in setOf("OPEN", "BONUS", "PAUSE", "SUSPEND", "ACCOUNTS") && n != null -> "$name (${RuleText.duration(n)})"
             verb == "REPORT" && args.singleOrNull()?.uppercase() == "OFF" -> "매일 보고 끄기"
+            verb == "RING" -> (Command.parse(listOf("RING") + args) as? Command.Ring)
+                ?.let { "$name (${it.seconds}초 · ${it.mode.label})" } ?: args.joinToString(" ").let { if (it.isEmpty()) name else "$name: $it" }
+            verb == "MASTER NEW" && args.joinToString(" ").uppercase() == "APP" -> "새 비상 코드 (보호자 앱으로)"
             verb == "RULE ADD" -> "$name: ${RuleText.describeLine(args.joinToString(" "))}"
             verb == "RULE DEL" && n != null -> "$name: ${n}번"
             args.isNotEmpty() -> "$name: ${args.joinToString(" ")}"

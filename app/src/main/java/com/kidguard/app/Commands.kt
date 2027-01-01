@@ -1,11 +1,6 @@
 package com.kidguard.app
 
 import android.content.Context
-import android.media.AudioAttributes
-import android.media.AudioManager
-import android.media.RingtoneManager
-import android.os.Handler
-import android.os.Looper
 import kidguard.core.Command
 import kidguard.core.RuleBook
 
@@ -35,7 +30,8 @@ object Commands {
             Command.CloseInternet -> { InternetGate.close(context); "OK" }
             is Command.AllowDomain -> store.allowlist().let { it.add(command.domain); store.saveAllowlist(it); "OK" }
             is Command.DenyDomain -> store.allowlist().let { it.remove(command.domain); store.saveAllowlist(it); "OK" }
-            Command.Ring -> { ring(context); "OK" }
+            is Command.Ring -> Ringer.start(context, command.seconds, command.mode)
+            Command.RingStop -> Ringer.stop()
             Command.Status -> StatusReport.text(context)
             Command.Sites -> store.allowlist().all.joinToString(", ").ifEmpty { "없음" }
             Command.Rules -> RuleBook.numbered(store.rulesText)
@@ -47,7 +43,7 @@ object Commands {
                 store.rulesText = it
                 "지움\n" + RuleBook.numbered(it) + "\n지금: " + TimeLimits.describe(TimeLimits.enforce(context))
             } ?: "${command.number}번 규칙이 없습니다"
-            Command.MasterNew -> MailSender.renewByEmail(context)
+            is Command.MasterNew -> if (command.toApp) MasterToApp.renew(context, from) else MailSender.renewByEmail(context)
             Command.Update -> startUpdate(context, from, reply)
             Command.Recover -> Recovery.request(context, (if (from == Remote.FROM) "보호자 앱(인터넷)" else "$from 번호의 문자"))
             Command.RecoverCancel -> Recovery.cancel(context, (if (from == Remote.FROM) "보호자 앱(인터넷)" else "$from 번호의 문자"))
@@ -84,15 +80,5 @@ object Commands {
                 TimeLimits.describe(TimeLimits.enforce(context))
             }
         }
-    }
-
-    private fun ring(context: Context) {
-        val audio = context.getSystemService(AudioManager::class.java)
-        audio.setStreamVolume(AudioManager.STREAM_ALARM, audio.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0)
-        val ringtone = RingtoneManager.getRingtone(context, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM))
-            ?: return
-        ringtone.audioAttributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build()
-        ringtone.play()
-        Handler(Looper.getMainLooper()).postDelayed({ ringtone.stop() }, 30_000)
     }
 }

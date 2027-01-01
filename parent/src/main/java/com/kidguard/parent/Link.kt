@@ -43,6 +43,15 @@ class ParentStore private constructor(private val prefs: SharedPreferences) {
             prefs.getString("last_cmd", null), prefs.getLong("last_sent", 0), prefs.getBoolean("retried", false),
         )
 
+    /**
+     * 자녀 폰에서 받은 새 비상 코드 (QR 또는 인터넷 제어). 보호자가 메일·메모로 보관하고
+     * "다 보관했습니다"를 누를 때까지만 둔다. 이 앱도 화면 잠금 확인 뒤에만 열린다.
+     */
+    var receivedCodes: List<String>
+        get() = prefs.getString("received_codes", "")!!.split(' ').filter { it.isNotBlank() }
+        set(v) = prefs.edit().putString("received_codes", v.joinToString(" ")).putLong("received_codes_at", System.currentTimeMillis()).apply()
+    val receivedCodesAt: Long get() = prefs.getLong("received_codes_at", 0)
+
     /** 마지막으로 받은 상태 문자와 받은 시각. */
     var lastStatusText: String
         get() = prefs.getString("status_text", "")!!

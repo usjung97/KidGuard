@@ -132,6 +132,7 @@ class MainActivity : Activity() {
                 addView(ui.body("보호자가 이 휴대폰에서 직접 설정합니다. 보호자 휴대폰도 함께 준비해 주세요. 4단계, 약 5분 걸립니다.").apply { setPadding(0, ui.dp(6), 0, 0) })
                 addView(ui.button("처음 설정 시작") { nav.push(setupContacts()) })
             })
+            addVersionFooter(this)
             return@Screen
         }
 
@@ -154,6 +155,14 @@ class MainActivity : Activity() {
             },
         )))
         addView(ui.caption("사용 시간이나 사이트에 대한 문의는 보호자에게 해 주세요.").apply { setPadding(ui.dp(4), ui.dp(16), 0, 0) })
+        addVersionFooter(this)
+    }
+
+    /** 첫 화면 맨 아래: 앱 버전 (처음 설정 전에도 보인다). */
+    private fun addVersionFooter(target: LinearLayout) {
+        target.addView(ui.caption("KidGuard 버전 ${com.kidguard.ui.AppUpdater.installedVersionName(this@MainActivity)}").apply {
+            gravity = Gravity.CENTER; setPadding(0, ui.dp(20), 0, ui.dp(4))
+        })
     }
 
     data class State(val title: String, val subtitle: String, val tone: Tone, val emoji: String, val short: String)
@@ -322,12 +331,13 @@ class MainActivity : Activity() {
 
     internal fun setupMaster(): Screen = Screen("처음 설정", autoRefresh = false) {
         addView(ui.steps(2, steps))
-        addView(ui.notice("보호자 휴대폰을 잃어버리거나 쓸 수 없을 때 쓰는 1회용 비상 코드입니다. 지금만 보이니 종이에 적어 자녀가 볼 수 없는 곳에 두세요.", Tone.WARNING, "🗝️"))
+        addView(ui.notice("보호자 휴대폰을 잃어버리거나 쓸 수 없을 때 쓰는 1회용 비상 코드입니다. 지금만 보입니다. 종이에 적거나, 보호자 앱으로 받아 보호자의 메일·메모에 보관하세요.", Tone.WARNING, "🗝️"))
         addCodes(this)
         var written = false
         lateinit var next: android.view.View
-        addView(ui.button("이메일로도 받기 (선택)", ButtonStyle.SECONDARY) { nav.push(mailScreen(sendShownAfterSave = true)) })
-        val check = ui.chips(listOf(ui.chip("✓ 종이에 적었습니다", false) {}))
+        addView(ui.button("📷 보호자 앱으로 받기 (QR)", ButtonStyle.SECONDARY) { nav.push(codesQrScreen()) })
+        addView(ui.button("자녀 폰에서 이메일로 보내기 (선택)", ButtonStyle.TEXT) { nav.push(mailScreen(sendShownAfterSave = true)) })
+        val check = ui.chips(listOf(ui.chip("✓ 보관했습니다 (종이 또는 보호자 앱)", false) {}))
         addView(check)
         (check.getChildAt(0)).setOnClickListener {
             written = !written
@@ -338,7 +348,7 @@ class MainActivity : Activity() {
             next.alpha = if (written) 1f else 0.4f
         }
         next = ui.button("다음") {
-            if (!written) Dialogs.info(this@MainActivity, "먼저 적어 두세요", "비상 코드는 이 화면을 지나면 다시 볼 수 없습니다. 적은 뒤 '종이에 적었습니다'를 눌러 주세요.")
+            if (!written) Dialogs.info(this@MainActivity, "먼저 보관해 두세요", "비상 코드는 이 화면을 지나면 다시 볼 수 없습니다. 종이에 적거나 '보호자 앱으로 받기'로 보관한 뒤 '보관했습니다'를 눌러 주세요.")
             else { shownCodes = emptyList(); nav.push(setupStart()) }
         }.apply { alpha = 0.4f }
         addView(next)
@@ -754,15 +764,37 @@ class MainActivity : Activity() {
     }
 
     internal fun codesScreen(): Screen = Screen("새 비상 마스터키", autoRefresh = false) {
-        addView(ui.notice("지금만 보입니다. 종이에 적거나 이메일로 받은 뒤 '다 적었습니다'를 누르세요.", Tone.WARNING, "🗝️"))
+        addView(ui.notice("지금만 보입니다. 종이에 적거나, 보호자 앱으로 받거나, 이메일로 받은 뒤 '다 보관했습니다'를 누르세요.", Tone.WARNING, "🗝️"))
         addCodes(this)
         val status = ui.caption("")
         addView(status)
+        addView(ui.button("📷 보호자 앱으로 받기 (QR)", ButtonStyle.SECONDARY) { nav.push(codesQrScreen()) })
         if (MailSender.isConfigured(this@MainActivity)) emailShownCodes(status)
         addView(ui.button(if (MailSender.isConfigured(this@MainActivity)) "이메일 다시 보내기" else "이메일로 받기", ButtonStyle.SECONDARY) {
             if (MailSender.isConfigured(this@MainActivity)) emailShownCodes(status) else nav.push(mailScreen(sendShownAfterSave = true))
         })
-        addView(ui.button("다 적었습니다") { shownCodes = emptyList(); nav.back(); nav.refresh(force = true) })
+        addView(ui.button("다 보관했습니다") { shownCodes = emptyList(); nav.back(); nav.refresh(force = true) })
+    }
+
+    /**
+     * 비상 코드를 보호자 앱으로 옮기는 QR (연결 키로 암호화). 인터넷·메일 계정이 없어도 된다.
+     * 보호자 앱이 받은 코드를 보호자 폰의 메일·메모 앱으로 보관하게 한다.
+     */
+    internal fun codesQrScreen(): Screen = Screen("보호자 앱으로 받기", autoRefresh = false) {
+        val secret = store.secret
+        if (secret == null || shownCodes.isEmpty()) {
+            addView(ui.notice("보여 줄 비상 코드가 없습니다. 비상 마스터키에서 새 코드를 만들어 주세요.", Tone.WARNING)); return@Screen
+        }
+        addView(ui.notice("보호자 앱 → 비상 마스터키 → '📷 자녀 폰의 비상 코드 QR 찍기'로 아래 QR을 찍으세요. " +
+            "보호자 앱이 코드를 보여 주고, 보호자 폰의 메일·메모로 보관할 수 있게 합니다. 인터넷은 필요 없습니다.", Tone.INFO, "📷"))
+        addView(ui.card {
+            gravity = Gravity.CENTER_HORIZONTAL
+            addView(ImageView(this@MainActivity).apply {
+                setImageBitmap(qr(kidguard.core.MasterTransfer.qr(secret, shownCodes, System.currentTimeMillis()), 720)); adjustViewBounds = true
+            }, LinearLayout.LayoutParams(ui.dp(260), ui.dp(260)))
+            addView(ui.caption("연결된 보호자 앱만 읽을 수 있게 암호화되어 있습니다").apply { gravity = Gravity.CENTER; setPadding(0, ui.dp(8), 0, 0) })
+        })
+        addView(ui.button("다 찍었습니다") { nav.back() })
     }
 
     private fun emailShownCodes(status: android.widget.TextView?) {

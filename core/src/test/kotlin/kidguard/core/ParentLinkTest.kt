@@ -41,7 +41,7 @@ class ParentLinkTest {
         val closed = p1.state.copy(sessionUntilMs = 0)
         val p2 = ParentLink.plan(secret, t0 + 2000, closed, "RING")!!
         assertTrue(p2.state.lastUsedStep > p1.state.lastUsedStep)
-        assertEquals(Command.Ring, assertIs<SmsAction.Run>(kid.receive(p2.message, t0 + 3000)).command)
+        assertEquals(Command.Ring(), assertIs<SmsAction.Run>(kid.receive(p2.message, t0 + 3000)).command)
     }
 
     @Test fun `no code available when two steps are already used`() {
@@ -73,7 +73,7 @@ class ParentLinkTest {
         val p = ParentLink.plan(secret, t0, ParentLink.State(), "RING")!!
         val reply = assertIs<SmsAction.Reply>(kid.receive(p.message, t0)).text
         val effect = ParentLink.onReply(secret, t0 + 1000, p.state, reply)
-        assertEquals(Command.Ring, assertIs<SmsAction.Run>(kid.receive(effect.resend!!.message, t0 + 2000)).command)
+        assertEquals(Command.Ring(), assertIs<SmsAction.Run>(kid.receive(effect.resend!!.message, t0 + 2000)).command)
     }
 
     @Test fun `parses status reply`() {

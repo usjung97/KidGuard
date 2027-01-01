@@ -93,6 +93,12 @@ object ParentRemote {
         // 답장은 앱을 늦게 열어도 받아야 하므로 시각은 따지지 않고 중복만 막는다
         if (!guard.accept(m, System.currentTimeMillis(), checkAge = false)) return
         store.netSeen = guard.save()
+        // 새 비상 코드 (MASTER NEW APP): 기록에 남기지 않고 따로 보관해 보여 준다
+        kidguard.core.MasterTransfer.parse(m.body)?.let { codes ->
+            store.receivedCodes = codes
+            main.post { Link.notice = "새 비상 코드 ${codes.size}개가 도착했습니다"; Link.listener?.invoke() }
+            return
+        }
         main.post { Link.onReply(context, m.body, net = true) }
     }
 

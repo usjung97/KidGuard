@@ -73,7 +73,19 @@ class ParentScreensTest {
             "parent-19-history" to { a.historyScreen() },
             "parent-20-connection" to { a.connectionScreen() },
             "parent-21-advanced" to { a.advancedScreen() },
+            "parent-28-ring" to { a.ringScreen() },
         ).forEach { (name, screen) -> a.nav.push(screen()); Shot.screen(a, name); a.nav.back() }
+    }
+
+    @Test fun receivedCodes() {
+        configure()
+        val codes = kidguard.core.MasterCodes.generate().first
+        // 자녀 폰 화면의 QR 내용을 연 것과 같다
+        store.receivedCodes = kidguard.core.MasterTransfer.openQr(store.secret!!, kidguard.core.MasterTransfer.qr(store.secret!!, codes, 0L))!!
+        val a = launch()
+        Shot.screen(a, "parent-07-home-codes")
+        a.nav.push(a.receivedCodesScreen()); Shot.screen(a, "parent-29-received-codes")
+        org.junit.Assert.assertEquals(codes, store.receivedCodes)
     }
 
     @Test fun appUpdate() {

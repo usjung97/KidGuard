@@ -90,8 +90,15 @@ object TimeLimits {
             context, 1, Intent(context, AlarmReceiver::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        // 비정확 알람: 도즈 중에는 몇 분 늦을 수 있다 (화면이 꺼져 있을 때라 영향이 적음).
-        context.getSystemService(AlarmManager::class.java).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, ms, pi)
+        // 정확한 알람: "지금 잠그기 1분"처럼 짧은 잠금도 제때 풀리게 한다. 비정확 알람은 Android 12 이후
+        // 수 분~십여 분 늦을 수 있었다 (실기기에서 1분 잠금이 풀리지 않음). USE_EXACT_ALARM(13+)·
+        // SCHEDULE_EXACT_ALARM(12)은 설치할 때 허용되지만, 없으면 비정확 알람으로 대신한다.
+        val am = context.getSystemService(AlarmManager::class.java)
+        val exact = android.os.Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()
+        runCatching {
+            if (exact) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, ms, pi)
+            else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, ms, pi)
+        }.onFailure { Log.w(TAG, "exact alarm refused, using inexact: $it"); am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, ms, pi) }
     }
 
     private fun Long.toLocal(): LocalDateTime? =

@@ -155,6 +155,10 @@ class MainActivity : Activity() {
 
         val h = childHero()
         addView(ui.hero(h.first, h.second, h.third, h.fourth))
+        if (store.receivedCodes.isNotEmpty()) addView(ui.card(12) {
+            addView(ui.notice("자녀 폰에서 새 비상 코드 ${store.receivedCodes.size}개를 받았습니다. 메일·메모에 보관해 주세요.", Tone.WARNING, "🗝️"))
+            addView(ui.button("비상 코드 보기") { nav.push(receivedCodesScreen()) })
+        })
         pendingOrLastReply(this, showLast = true)
         addView(ui.button("지금 상태 확인") { send("STATUS") })
 
@@ -174,9 +178,7 @@ class MainActivity : Activity() {
                 Dialogs.info(this@MainActivity, "잠금 풀기", "'지금 잠그기'로 잠근 것을 풉니다.\n사용 시간 규칙으로 잠긴 것은 '시간 더 주기'로 푸세요.")
                 send("PAUSE 0")
             },
-            ui.tile("🔔", "알람 울리기", Tone.DANGER) {
-                Dialogs.confirm(this@MainActivity, "알람 울리기", "자녀 폰에서 30초 동안 큰 알람이 울립니다. 폰을 찾을 때 쓰세요.", "울리기") { send("RING") }
-            },
+            ui.tile("🔔", "알람 울리기", Tone.DANGER) { nav.push(ringScreen()) },
         )))
 
         val st = store.lastStatus
@@ -387,11 +389,13 @@ class MainActivity : Activity() {
     }
 
     /** 앱 안 QR 스캐너 (Google 코드 스캐너). 없으면 키 직접 입력 안내. */
-    private fun scanQr() {
+    private fun scanQr() = scanner { saveScannedKey(it, ask = false) }
+
+    private fun scanner(onText: (String) -> Unit) {
         val options = com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions.Builder()
             .setBarcodeFormats(com.google.mlkit.vision.barcode.common.Barcode.FORMAT_QR_CODE).build()
         com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(this, options).startScan()
-            .addOnSuccessListener { code -> saveScannedKey(code.rawValue.orEmpty(), ask = false) }
+            .addOnSuccessListener { code -> onText(code.rawValue.orEmpty()) }
             .addOnFailureListener { e ->
                 Dialogs.info(this, "QR 스캐너를 열 수 없습니다",
                     "Google Play 서비스가 없거나 스캐너를 처음 내려받는 중일 수 있습니다 (인터넷 필요). 잠시 뒤 다시 하거나, 휴대폰 기본 카메라로 찍거나, 아래 '키 직접 입력'을 쓰세요.\n\n(${e.message ?: e.javaClass.simpleName})")
@@ -400,6 +404,12 @@ class MainActivity : Activity() {
 
     /** QR 내용(otpauth://…)에서 연결 키를 꺼내 저장하고 다음 단계로. */
     private fun saveScannedKey(text: String, ask: Boolean) {
+        // 연결 화면에서 비상 코드 QR을 찍은 경우
+        if (kidguard.core.MasterTransfer.isQr(text)) {
+            val codes = store.secret?.let { kidguard.core.MasterTransfer.openQr(it, text) }
+                ?: return Dialogs.info(this, "비상 코드 QR입니다", "먼저 '보호자 휴대폰 연결' 화면의 QR로 연결한 뒤, 비상 마스터키 화면에서 찍어 주세요.")
+            store.receivedCodes = codes; nav.push(receivedCodesScreen()); return
+        }
         val uri = runCatching { Uri.parse(text) }.getOrNull()
         val secret = uri?.takeIf { it.scheme == "otpauth" }?.getQueryParameter("secret")?.let { Base32.decode(it) }?.takeIf { it.size >= 10 }
             ?: return Dialogs.info(this, "KidGuard QR이 아닙니다", "자녀 폰 KidGuard의 '보호자 휴대폰 연결' 화면에 나온 QR을 찍어 주세요.")
@@ -612,6 +622,78 @@ class MainActivity : Activity() {
         )))
     }
 
+    // ================= 알람 울리기 =================
+
+    internal var ringSeconds = 30
+    internal var ringMode = kidguard.core.RingMode.SOUND
+
+    internal fun ringScreen(): Screen = Screen("알람 울리기", "자녀 폰을 찾거나 부를 때") {
+        addView(ui.notice("자녀 폰에서 정한 시간 동안 알람이 울립니다. 소리는 알람 음량(최대)으로 울려서 무음·진동 모드여도 들립니다.", Tone.NEUTRAL, "🔔"))
+        addView(ui.sectionLabel("얼마 동안"))
+        addView(ui.chips(listOf(10, 30, 60, 120).map { sec ->
+            ui.chip(if (sec < 60) "${sec}초" else "${sec / 60}분", sec == ringSeconds) { ringSeconds = sec; nav.refresh(force = true) }
+        } + ui.chip(if (ringSeconds !in listOf(10, 30, 60, 120)) "${ringSeconds}초" else "직접 입력…", ringSeconds !in listOf(10, 30, 60, 120)) {
+            Dialogs.input(this@MainActivity, "몇 초 동안 울릴까요?", "${kidguard.core.Command.MIN_RING_SECONDS}~${kidguard.core.Command.MAX_RING_SECONDS}초", "초", "", InputType.TYPE_CLASS_NUMBER) { v ->
+                v.toIntOrNull()?.takeIf { it in kidguard.core.Command.MIN_RING_SECONDS..kidguard.core.Command.MAX_RING_SECONDS }
+                    ?.let { ringSeconds = it; nav.refresh(force = true) }
+                    ?: Dialogs.toast(this@MainActivity, "${kidguard.core.Command.MIN_RING_SECONDS}~${kidguard.core.Command.MAX_RING_SECONDS}초로 넣어 주세요")
+            }
+        }))
+        addView(ui.sectionLabel("어떻게"))
+        addView(ui.chips(kidguard.core.RingMode.entries.map { m ->
+            ui.chip(m.label, m == ringMode) { ringMode = m; nav.refresh(force = true) }
+        }))
+        pendingOrLastReply(this)
+        addView(ui.button("🔔  ${ringSeconds}초 동안 ${ringMode.label}으로 울리기") { send("RING $ringSeconds ${ringMode.word}") })
+        addView(ui.button("🔕  알람 멈추기", ButtonStyle.SECONDARY) { send("RING STOP") })
+    }
+
+    // ================= 받은 비상 코드 =================
+
+    /** 자녀 폰 화면의 비상 코드 QR을 찍는다. */
+    private fun scanCodesQr() {
+        val secret = store.secret ?: return Dialogs.info(this, "먼저 연결해 주세요", "자녀 폰과 연결한 뒤에 비상 코드를 받을 수 있습니다.")
+        scanner { text ->
+            val codes = kidguard.core.MasterTransfer.openQr(secret, text)
+            when {
+                codes != null -> { store.receivedCodes = codes; nav.push(receivedCodesScreen()) }
+                kidguard.core.MasterTransfer.isQr(text) -> Dialogs.info(this, "열 수 없습니다", "이 앱과 연결된 자녀 폰의 QR이 아닙니다. 연결 키가 다르면 '연결 설정 → 연결 다시 하기'를 먼저 하세요.")
+                else -> Dialogs.info(this, "비상 코드 QR이 아닙니다", "자녀 폰의 비상 코드 화면에서 '보호자 앱으로 받기 (QR)'를 누르면 나오는 QR을 찍어 주세요.")
+            }
+        }
+    }
+
+    internal fun receivedCodesScreen(): Screen = Screen("받은 비상 코드", autoRefresh = false) {
+        val codes = store.receivedCodes
+        if (codes.isEmpty()) { addView(ui.notice("보관할 비상 코드가 없습니다.", Tone.NEUTRAL)); return@Screen }
+        addView(ui.notice("보호자 휴대폰을 쓸 수 없을 때 필요한 코드입니다. 이 휴대폰이 없을 때도 볼 수 있도록 보호자의 메일이나 메모 앱(클라우드 백업), 또는 종이에 보관하세요. 자녀에게 보이지 않게 하세요.", Tone.WARNING, "🗝️"))
+        addView(ui.card {
+            codes.chunked(2).forEachIndexed { r, pair ->
+                addView(LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    pair.forEachIndexed { c, code ->
+                        addView(ui.text("${r * 2 + c + 1}. $code", 17f, Palette.TEXT, bold = true).apply {
+                            typeface = android.graphics.Typeface.MONOSPACE; setPadding(0, ui.dp(6), 0, ui.dp(6)); setTextIsSelectable(true)
+                        }, LinearLayout.LayoutParams(0, -2, 1f))
+                    }
+                })
+            }
+        })
+        addView(ui.button("✉️  메일·메모로 보관하기") {
+            val whenText = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.KOREA).format(Date(store.receivedCodesAt))
+            val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_SUBJECT, "KidGuard 비상 마스터키 ($whenText)")
+                .putExtra(Intent.EXTRA_TEXT, kidguard.core.MasterTransfer.shareText(codes, whenText))
+            authedAt = System.currentTimeMillis() // 공유 앱에서 돌아올 때 다시 묻지 않게
+            startActivity(Intent.createChooser(send, "비상 코드 보관하기 (Gmail, 메모 등)"))
+        })
+        addView(ui.button("다 보관했습니다 (이 앱에서 지우기)", ButtonStyle.SECONDARY) {
+            Dialogs.confirm(this@MainActivity, "이 앱에서 지우기", "메일·메모·종이에 보관했나요? 지우면 이 앱에서는 다시 볼 수 없습니다.", "지우기") {
+                store.receivedCodes = emptyList(); nav.back(); nav.refresh(force = true)
+            }
+        })
+    }
+
     // ================= 비상 마스터키 =================
 
     internal fun masterScreen(): Screen = Screen("비상 마스터키", "이 휴대폰을 쓸 수 없을 때 쓰는 1회용 코드") {
@@ -620,12 +702,19 @@ class MainActivity : Activity() {
             addView(ui.body("• 빌린 휴대폰에서 자녀 폰으로 'KG 비상코드' 문자 → 15분 동안 문자로 관리\n• 자녀에게 코드 하나를 불러 주고 자녀 폰 화면(잠금 화면 포함)에 넣게 하기 → 정한 시간 동안만 해제\n각 코드는 한 번만 쓸 수 있고, 쓰면 이 휴대폰으로 알림이 옵니다.").apply { setPadding(0, ui.dp(6), 0, 0) })
         })
         store.lastStatus?.masterLeft?.let { addView(ui.notice("남은 코드 ${it}개 (마지막 상태 기준)", if (it <= 2) Tone.WARNING else Tone.NEUTRAL, "🗝️")) }
+        if (store.receivedCodes.isNotEmpty()) addView(ui.button("받은 비상 코드 보기 (${store.receivedCodes.size}개)") { nav.push(receivedCodesScreen()) })
+        addView(ui.sectionLabel("새 코드 받기"))
+        addView(ui.button("📷 자녀 폰의 비상 코드 QR 찍기") { scanCodesQr() })
+        addView(ui.caption("처음 설정 때나 자녀 폰에서 새 코드를 만들 때 '보호자 앱으로 받기 (QR)'를 누르면 QR이 나옵니다. 인터넷과 메일 계정이 없어도 됩니다.").apply { setPadding(ui.dp(4), ui.dp(4), 0, ui.dp(8)) })
         pendingOrLastReply(this)
-        addView(ui.button("새 코드를 이메일로 받기") {
+        if (ParentRemote.enabled(this@MainActivity)) addView(ui.button("새 코드를 이 앱으로 받기 (인터넷)", ButtonStyle.SECONDARY) {
+            Dialogs.confirm(this@MainActivity, "새 비상 코드", "자녀 폰이 새 코드 8개를 만들어 인터넷 제어로 이 앱에 보냅니다 (암호화). 받으면 이전 코드는 모두 무효가 됩니다.\n(자녀 폰에 Wi-Fi나 데이터 연결이 필요하고, 문자로는 보내지 않습니다)", "받기") { send("MASTER NEW APP") }
+        })
+        addView(ui.button("새 코드를 이메일로 받기", ButtonStyle.SECONDARY) {
             Dialogs.confirm(this@MainActivity, "새 비상 코드", "새 코드 8개를 만들어 자녀 폰에 설정된 이메일로 받습니다. 메일이 성공하면 이전 코드는 모두 무효가 됩니다.\n(자녀 폰에 Wi-Fi나 데이터 연결이 필요합니다)", "받기") { send("MASTER NEW") }
         })
         addView(ui.button("남은 코드 모두 없애기", ButtonStyle.DANGER) {
-            Dialogs.confirm(this@MainActivity, "모두 없애기", "적어 둔 코드를 잃어버렸을 때 씁니다. 새 코드는 '이메일로 받기'나 자녀 폰에서 만들 수 있습니다.", "없애기") { send("MASTER OFF") }
+            Dialogs.confirm(this@MainActivity, "모두 없애기", "적어 둔 코드를 잃어버렸을 때 씁니다. 새 코드는 위의 방법이나 자녀 폰에서 만들 수 있습니다.", "없애기") { send("MASTER OFF") }
         })
     }
 
