@@ -83,6 +83,8 @@ data class KidStatus(
     val usage: String? = null,
     /** 일시 해제 중이면 그 설명 (예: "14:30까지", "다시 켤 때까지"). */
     val suspended: String? = null,
+    /** 자녀 폰 KidGuard 버전 (예: "0.4-poc"). 0.4 이전 버전은 보내지 않는다. */
+    val version: String? = null,
 ) {
     companion object {
         fun parse(text: String): KidStatus? {
@@ -98,6 +100,7 @@ data class KidStatus(
                 p.startsWith("지금:") -> s.copy(now = p.removePrefix("지금:").trim())
                 p.startsWith("사용량:") -> s.copy(usage = p.removePrefix("사용량:").trim())
                 p.startsWith("일시해제") -> s.copy(suspended = p.removePrefix("일시해제").trim())
+                p.startsWith("버전 ") -> s.copy(version = p.removePrefix("버전 ").trim())
                 else -> s
             }
             return s

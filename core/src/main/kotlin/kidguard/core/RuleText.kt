@@ -147,7 +147,7 @@ object ReplyParser {
     private val VERBS = listOf(
         "RULE ADD", "RULE DEL", "EXEMPT ADD", "EXEMPT DEL", "MASTER NEW", "MASTER OFF", "RECOVER CANCEL",
         "LOCK", "OPEN", "CLOSE", "ALLOW", "DENY", "SITES", "RING", "STATUS", "RELEASE", "BONUS", "PAUSE",
-        "RULES", "REPORT", "EXEMPTS", "APPLIST", "BLOCKED", "ACCOUNTS", "SUSPEND", "RESUME", "RECOVER",
+        "RULES", "REPORT", "EXEMPTS", "APPLIST", "BLOCKED", "ACCOUNTS", "SUSPEND", "RESUME", "RECOVER", "UPDATE",
     )
 
     fun parse(text: String): Reply {
@@ -166,7 +166,7 @@ object ReplyParser {
         "ACCOUNTS" to "계정 추가 허용", "SUSPEND" to "보호 잠시 끄기", "RESUME" to "보호 다시 켜기",
         "REPORT" to "매일 보고 설정", "MASTER NEW" to "새 비상 코드", "MASTER OFF" to "비상 코드 없애기",
         "RELEASE" to "완전 해제", "HELP" to "명령 목록", "END" to "관리 모드 닫기",
-        "RECOVER" to "연결 복구 요청", "RECOVER CANCEL" to "연결 복구 취소",
+        "RECOVER" to "연결 복구 요청", "RECOVER CANCEL" to "연결 복구 취소", "UPDATE" to "앱 업데이트",
     )
 
     /**

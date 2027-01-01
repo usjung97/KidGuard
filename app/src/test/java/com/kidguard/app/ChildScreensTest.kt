@@ -111,7 +111,10 @@ class ChildScreensTest {
         val a = launch()
         a.nav.push(a.connectionScreen()); Shot.screen(a, "child-18-connection")
         a.nav.push(a.shareKeyScreen()); Shot.screen(a, "child-25-share-key"); a.nav.back(); a.nav.back()
-        a.nav.push(a.commandLogScreen()); Shot.screen(a, "child-26-command-log")
+        a.nav.push(a.commandLogScreen()); Shot.screen(a, "child-26-command-log"); a.nav.back()
+        a.updateLatest = kidguard.core.UpdateManifest.parse("tag=v0.5-poc\nversionName=0.5-poc\nversionCode=99\n" +
+            "child.file=kidguard-child-v0.5-poc.apk\nchild.sha256=${"a".repeat(64)}\nparent.file=kidguard-parent-v0.5-poc.apk\nparent.sha256=${"a".repeat(64)}")
+        a.nav.push(a.updateScreen()); Shot.screen(a, "child-29-update")
     }
 
     @Test fun recovery() {

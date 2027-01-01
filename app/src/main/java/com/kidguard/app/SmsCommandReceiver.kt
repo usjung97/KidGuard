@@ -75,6 +75,17 @@ class SmsCommandReceiver : BroadcastReceiver() {
         }
     }
 
+    /** 문자로 받은 업데이트: 바로 "확인 중"을 답하고, 진행 상황과 결과는 따로 문자로 보낸다. */
+    private fun startUpdate(context: Context, sender: String?): String {
+        val app = context.applicationContext
+        Updates.start(app, sender) { done, ok, text, _ ->
+            // 중간 진행 문자는 "설치 중"만 보낸다 (문자가 너무 많지 않게)
+            if (sender != null && (done || text.contains("설치 중"))) StatusReport.send(app, sender, "[KidGuard] UPDATE: $text")
+            if (done) Store.get(app).addCommandLog(Store.CommandEntry(System.currentTimeMillis(), sender ?: "?", "KG UPDATE", (if (ok) "결과: " else "실패: ") + text, ok))
+        }
+        return "새 버전 확인 중 (지금 ${com.kidguard.ui.AppUpdater.installedVersionName(app)}). 결과는 따로 문자로 보냅니다"
+    }
+
     private fun execute(context: Context, command: Command): String {
         val store = Store.get(context)
         val policy = PolicyManager(context)
@@ -97,6 +108,7 @@ class SmsCommandReceiver : BroadcastReceiver() {
                 "지움\n" + RuleBook.numbered(it) + "\n지금: " + TimeLimits.describe(TimeLimits.enforce(context))
             } ?: "${command.number}번 규칙이 없습니다"
             Command.MasterNew -> MailSender.renewByEmail(context)
+            Command.Update -> startUpdate(context, currentSender)
             Command.Recover -> Recovery.request(context, "${currentSender ?: "알 수 없는"} 번호의 문자")
             Command.RecoverCancel -> Recovery.cancel(context, "${currentSender ?: "알 수 없는"} 번호의 문자")
             is Command.ExemptAdd -> {

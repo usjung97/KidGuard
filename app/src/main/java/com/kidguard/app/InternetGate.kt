@@ -67,13 +67,16 @@ object InternetGate {
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_LOCKED_BOOT_COMPLETED || intent.action == Intent.ACTION_BOOT_COMPLETED) {
+        val replaced = intent.action == Intent.ACTION_MY_PACKAGE_REPLACED
+        if (intent.action == Intent.ACTION_LOCKED_BOOT_COMPLETED || intent.action == Intent.ACTION_BOOT_COMPLETED || replaced) {
             InternetGate.apply(context)
             TimeLimits.enforce(context)
             StatusReport.scheduleDaily(context)
             PolicyManager(context).closeAccountsIfExpired()
             PolicyManager(context).resumeIfExpired()
             Recovery.reschedule(context)
+            // 앱 업데이트로 다시 시작됐으면 보호자에게 완료를 알린다. 아니면 혹시 풀어 둔 설치 제한만 되돌린다.
+            if (replaced) Updates.onReplaced(context) else Updates.restoreUnknownSources(context)
         }
     }
 }

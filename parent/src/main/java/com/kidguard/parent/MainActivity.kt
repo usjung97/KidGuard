@@ -13,6 +13,7 @@ import android.text.InputType
 import android.view.Gravity
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.kidguard.ui.AppUpdater
 import com.kidguard.ui.ButtonStyle
 import com.kidguard.ui.Dialogs
 import com.kidguard.ui.Navigator
@@ -92,6 +93,7 @@ class MainActivity : Activity() {
         Link.listener = { runOnUiThread { Link.notice?.let { n -> Dialogs.toast(this, n); Link.notice = null }; nav.refresh() } }
         nav.refresh()
         tick()
+        checkUpdateQuietly()
     }
 
     override fun onPause() {
@@ -133,6 +135,10 @@ class MainActivity : Activity() {
         codeView = null
         if (PermissionHelp.smsMissing(this@MainActivity)) addView(PermissionHelp.card(ui, this@MainActivity,
             "자녀 폰으로 명령 문자를 보내고 답장을 읽으려면 필요합니다.", REQ_SMS))
+        if (parentUpdateAvailable()) addView(ui.card(12) {
+            addView(ui.notice("보호자 앱의 새 버전 ${store.updateManifest!!.versionName}이 있습니다.", Tone.INFO, "⬆️"))
+            addView(ui.button("앱 업데이트 보기", ButtonStyle.SECONDARY) { nav.push(updateScreen()) })
+        })
         if (!store.isConfigured) {
             addView(ui.hero("자녀 폰과 연결해 주세요", "처음 한 번만 하면 됩니다 (약 3분)", Tone.INFO, "👋"))
             addView(ui.card {
@@ -188,8 +194,92 @@ class MainActivity : Activity() {
             ui.row("자녀 폰 화면용 코드", "자녀 폰에서 보호자 설정을 열 때 넣는 6자리", null, "🔢") { nav.push(codeScreen()) },
             ui.row("주고받은 문자", "보낸 명령과 자녀 폰의 답장 기록", "${store.log().size}건", "💬") { nav.push(historyScreen()) },
             ui.row("연결 설정", "자녀 폰 번호, 연결 다시 하기", null, "🔗", Tone.NEUTRAL) { nav.push(connectionScreen()) },
+            ui.row("앱 업데이트", "이 앱과 자녀 폰 앱의 새 버전", if (parentUpdateAvailable()) "새 버전" else AppUpdater.installedVersionName(this@MainActivity), "⬆️",
+                if (parentUpdateAvailable()) Tone.WARNING else Tone.NEUTRAL) { nav.push(updateScreen()) },
             ui.row("직접 명령 (고급)", "문자 명령을 직접 입력", null, "⌨️", Tone.NEUTRAL) { nav.push(advancedScreen()) },
         )))
+    }
+
+    // ---------- 앱 업데이트 ----------
+
+    internal var updateMessage: Pair<Boolean, String>? = null
+    @Volatile private var updateBusy = false
+
+    private fun parentUpdateAvailable() =
+        store.updateManifest?.isNewerThan(AppUpdater.installedVersionCode(this)) == true
+
+    /** 앱을 열 때 12시간에 한 번 조용히 새 버전을 확인한다. */
+    private fun checkUpdateQuietly() {
+        if (!kidguard.core.UpdateManifest.validRepo(BuildConfig.UPDATE_REPO) || updateBusy) return
+        if (System.currentTimeMillis() - store.updateCheckedAt < 12 * 3_600_000L) return
+        checkUpdate(quiet = true)
+    }
+
+    private fun checkUpdate(quiet: Boolean) {
+        updateBusy = true
+        if (!quiet) { updateMessage = true to "확인 중…"; nav.refresh(force = true) }
+        Thread {
+            val r = runCatching { AppUpdater.check(BuildConfig.UPDATE_REPO) }
+            runOnUiThread {
+                updateBusy = false
+                store.updateCheckedAt = System.currentTimeMillis()
+                r.onSuccess { m ->
+                    store.updateManifestText = listOf("tag=${m.tag}", "versionName=${m.versionName}", "versionCode=${m.versionCode}",
+                        "child.file=${m.child.file}", "child.sha256=${m.child.sha256}", "parent.file=${m.parent.file}", "parent.sha256=${m.parent.sha256}").joinToString("\n")
+                    if (!quiet) updateMessage = true to (if (parentUpdateAvailable()) "새 버전 ${m.versionName}이 있습니다" else "이 앱은 최신 버전입니다 (${m.versionName})")
+                }.onFailure { if (!quiet) updateMessage = false to (it.message ?: "확인하지 못했습니다") }
+                nav.refresh(force = true)
+            }
+        }.start()
+    }
+
+    private fun installParentUpdate() {
+        val m = store.updateManifest ?: return
+        updateBusy = true
+        updateMessage = true to "내려받는 중…"; nav.refresh(force = true)
+        Thread {
+            try {
+                var shown = -1
+                val file = AppUpdater.download(this, BuildConfig.UPDATE_REPO, m, kidguard.core.UpdateManifest.App.PARENT) { pct ->
+                    if (pct / 10 != shown / 10) { shown = pct; runOnUiThread { updateMessage = true to "내려받는 중… $pct%"; nav.refresh(force = true) } }
+                }
+                runOnUiThread {
+                    updateMessage = true to "설치 확인 창에서 '업데이트'를 눌러 주세요"; nav.refresh(force = true)
+                    AppUpdater.install(this, file) { ok, text ->
+                        updateBusy = false
+                        updateMessage = ok to text; nav.refresh(force = true)
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread { updateBusy = false; updateMessage = false to (e.message ?: "내려받지 못했습니다"); nav.refresh(force = true) }
+            }
+        }.start()
+    }
+
+    internal fun updateScreen(): Screen = Screen("앱 업데이트", "이 앱과 자녀 폰 앱의 새 버전", autoRefresh = false) {
+        val latest = store.updateManifest
+        if (!kidguard.core.UpdateManifest.validRepo(BuildConfig.UPDATE_REPO))
+            addView(ui.notice("이 앱은 업데이트 받을 곳이 설정되지 않은 빌드입니다 (직접 빌드한 앱). 릴리스에서 받은 앱은 이 기능을 쓸 수 있습니다.", Tone.WARNING, "⚠️"))
+        updateMessage?.let { (ok, text) -> addView(ui.notice(text, if (ok) Tone.INFO else Tone.DANGER, if (ok) "⏳" else "✗")) }
+        addView(ui.card {
+            addView(ui.heading("이 휴대폰 (보호자 앱)"))
+            addView(ui.fact("지금 버전", AppUpdater.installedVersionName(this@MainActivity)))
+            addView(ui.fact("최신 버전", latest?.versionName ?: "확인 전"))
+            if (parentUpdateAvailable()) {
+                addView(ui.button("${latest!!.versionName}(으)로 업데이트") { if (!updateBusy) installParentUpdate() })
+                addView(ui.caption("처음 한 번은 Android가 'KidGuard 보호자'의 앱 설치를 허용할지 묻습니다. 허용을 켜고 돌아오면 업데이트 창이 뜹니다. 설정과 연결은 그대로 남습니다.").apply { setPadding(0, ui.dp(8), 0, 0) })
+            }
+        })
+        addView(ui.card {
+            addView(ui.heading("자녀 폰 (KidGuard)"))
+            addView(ui.fact("자녀 폰 버전", store.lastStatus?.version ?: "알 수 없음"))
+            addView(ui.body("자녀 폰이 직접 새 버전을 받아 확인 창 없이 설치합니다. 자녀 폰이 Wi-Fi나 데이터에 연결돼 있어야 하고, 끝나면 '업데이트 완료' 문자가 옵니다. 설정은 그대로 남습니다.").apply { setPadding(0, ui.dp(8), 0, ui.dp(4)) })
+            if (store.lastStatus?.version == null) addView(ui.caption("버전은 '지금 상태 확인'을 하면 보입니다 (0.4 이전 버전은 표시되지 않음).").apply { setPadding(0, 0, 0, ui.dp(4)) })
+            addView(ui.button("자녀 폰 업데이트", ButtonStyle.SECONDARY) {
+                Dialogs.confirm(this@MainActivity, "자녀 폰 업데이트", "자녀 폰에 새 버전을 받아 설치하라는 문자를 보냅니다. 설치하는 동안 자녀 폰의 KidGuard가 잠시 다시 시작됩니다.", "보내기") { send("UPDATE") }
+            })
+        })
+        addView(ui.button("새 버전 확인") { if (!updateBusy) checkUpdate(quiet = false) })
     }
 
     private data class Quad(val first: String, val second: String, val third: Tone, val fourth: String)

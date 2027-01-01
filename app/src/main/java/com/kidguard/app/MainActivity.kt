@@ -374,6 +374,7 @@ class MainActivity : Activity() {
         addView(ui.sectionLabel("기타"))
         addView(ui.listCard(listOf(
             ui.row("받은 명령 기록", "보호자 문자가 왔는지, 어떻게 처리됐는지", "${store.commandLog().size}건", "📜", Tone.NEUTRAL) { guarded { commandLogScreen() } },
+            ui.row("앱 업데이트", "새 버전 확인과 설치", com.kidguard.ui.AppUpdater.installedVersionName(this@MainActivity), "⬆️", Tone.NEUTRAL) { guarded { updateScreen() } },
             ui.row("고급 설정", "VPN 락다운, 권한, 시험용 기능", null, "⚙️", Tone.NEUTRAL) { guarded { advancedScreen() } },
         )))
         addView(ui.button("보호자 설정 닫기", ButtonStyle.SECONDARY) { closeGuardian("보호자 설정을 닫았습니다") })
@@ -634,6 +635,44 @@ class MainActivity : Activity() {
                 addView(ui.text(kidguard.core.ReplyParser.describeCommand(e.text), 15f, bold = true).apply { setPadding(0, ui.dp(4), 0, 0) })
                 addView(ui.caption((if (e.ok) "✓ " else "✗ ") + e.result, Palette.TEXT).apply { setPadding(0, ui.dp(2), 0, 0) })
             })
+        }
+    }
+
+    // ---------- 앱 업데이트 ----------
+
+    /** 업데이트 진행 상황 (화면에 표시). */
+    internal var updateMessage: Pair<Boolean, String>? = null
+    internal var updateLatest: kidguard.core.UpdateManifest? = null
+
+    internal fun updateScreen(): Screen = Screen("앱 업데이트", "새 버전 확인과 설치") {
+        val current = com.kidguard.ui.AppUpdater.installedVersionName(this@MainActivity)
+        addView(ui.notice("새 버전을 GitHub 릴리스에서 받아 설치합니다. 관리 권한이 있어 확인 창 없이 설치되고, 설정은 그대로 남습니다. " +
+            "인터넷 제한 중에도 이 앱은 받을 수 있지만 Wi-Fi나 데이터 연결은 필요합니다.", Tone.NEUTRAL, "ℹ️"))
+        addView(ui.card {
+            addView(ui.fact("지금 버전", current))
+            addView(ui.fact("최신 버전", updateLatest?.versionName ?: "확인 전"))
+            addView(ui.fact("받는 곳", Updates.repo.ifEmpty { "설정 안 됨 (직접 빌드한 앱)" }))
+        })
+        updateMessage?.let { (ok, text) -> addView(ui.notice(text, if (ok) Tone.INFO else Tone.DANGER, if (ok) "⏳" else "✗")) }
+        val newer = updateLatest?.isNewerThan(com.kidguard.ui.AppUpdater.installedVersionCode(this@MainActivity)) == true
+        if (newer) addView(ui.button("${updateLatest!!.versionName}(으)로 업데이트") {
+            Dialogs.confirm(this@MainActivity, "업데이트할까요?", "$current → ${updateLatest!!.versionName}\n설치하는 동안 앱이 잠시 닫혔다가 다시 열립니다. 끝나면 보호자에게 완료 문자가 갑니다.", "업데이트") {
+                runUpdate(onlyCheck = false)
+            }
+        })
+        addView(ui.button("새 버전 확인", if (newer) ButtonStyle.SECONDARY else ButtonStyle.PRIMARY) { runUpdate(onlyCheck = true) })
+        addView(ui.caption("보호자 앱의 '앱 업데이트 → 자녀 폰 업데이트'(문자 UPDATE)로 멀리서도 할 수 있습니다.").apply { setPadding(ui.dp(4), ui.dp(12), 0, 0) })
+    }
+
+    private fun runUpdate(onlyCheck: Boolean) {
+        updateMessage = true to (if (onlyCheck) "확인 중…" else "시작하는 중…")
+        nav.refresh(force = true)
+        Updates.start(this, notify = null, onlyCheck = onlyCheck) { _, ok, text, m ->
+            runOnUiThread {
+                if (m != null) updateLatest = m
+                updateMessage = ok to text
+                nav.refresh(force = true)
+            }
         }
     }
 

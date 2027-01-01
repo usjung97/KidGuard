@@ -28,6 +28,7 @@ object StatusReport {
             "폰시각 %02d:%02d".format(clock.hour, clock.minute),
             "DO=${if (PolicyManager(context).isDeviceOwner) "예" else "아니오"}",
             "VPN=${if (FilterVpnService.running != null) "켜짐" else "꺼짐"}",
+            "버전 ${runCatching { com.kidguard.ui.AppUpdater.installedVersionName(context) }.getOrDefault("?")}",
         )
         if (store.isSuspended(now)) {
             parts += "일시해제 " + if (store.suspendUntil == Store.SUSPEND_FOREVER) "다시 켤 때까지"

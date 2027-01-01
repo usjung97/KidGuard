@@ -17,6 +17,8 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "ko-rKR-w411dp-h891dp-xxhdpi")
 class ParentScreensTest {
+    private val SHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
     private val app get() = ApplicationProvider.getApplicationContext<android.app.Application>()
     private val store get() = ParentStore.get(app)
 
@@ -72,6 +74,18 @@ class ParentScreensTest {
             "parent-20-connection" to { a.connectionScreen() },
             "parent-21-advanced" to { a.advancedScreen() },
         ).forEach { (name, screen) -> a.nav.push(screen()); Shot.screen(a, name); a.nav.back() }
+    }
+
+    @Test fun appUpdate() {
+        configure()
+        store.lastStatusText = store.lastStatusText.replace("DO=예", "DO=예 | 버전 0.4-poc")
+        store.updateManifestText = "tag=v0.5-poc\nversionName=0.5-poc\nversionCode=99\nchild.file=kidguard-child-v0.5-poc.apk\nchild.sha256=$SHA\n" +
+            "parent.file=kidguard-parent-v0.5-poc.apk\nparent.sha256=$SHA"
+        store.updateCheckedAt = System.currentTimeMillis()
+        val a = launch()
+        Shot.screen(a, "parent-06-home-update")
+        a.updateMessage = true to "내려받는 중… 40%"
+        a.nav.push(a.updateScreen()); Shot.screen(a, "parent-27-update")
     }
 
     @Test fun smsPermissionMissing() {

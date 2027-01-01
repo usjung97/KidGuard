@@ -61,6 +61,8 @@ sealed class Command(val verb: String) {
      */
     data object Recover : Command("RECOVER")
     data object RecoverCancel : Command("RECOVER CANCEL")
+    /** GitHub 릴리스에서 새 버전을 받아 설치한다 (Wi-Fi·데이터 연결 필요). 같은 서명 키의 APK만 설치된다. */
+    data object Update : Command("UPDATE")
     /** n분 동안 계정 추가를 허용 (삼성페이용 삼성 계정 등록). 0 이면 바로 닫기. */
     data class Accounts(val minutes: Int) : Command("ACCOUNTS")
 
@@ -84,6 +86,7 @@ sealed class Command(val verb: String) {
                 "SITES" -> noArg(Sites)
                 "RING" -> noArg(Ring)
                 "STATUS" -> noArg(Status)
+                "UPDATE" -> noArg(Update)
                 "RELEASE" -> noArg(Release)
                 "RULES" -> noArg(Rules)
                 "OPEN" -> minutes(1..MAX_OPEN_MINUTES)?.let { OpenInternet(it) }
@@ -191,6 +194,7 @@ object SmsGate {
         ACCOUNTS 분: 계정 추가 허용 (0=닫기)
         SUSPEND 분|ALL: 보호 기능 일시 해제 / RESUME: 다시 켜기
         RECOVER: 연결 키 분실 복구 요청 (24시간 뒤) / RECOVER CANCEL: 취소
+        UPDATE: 새 버전 받아 설치 (인터넷 필요)
         MASTER NEW: 새 마스터키를 이메일로 / MASTER OFF: 모두 없애기
         END: 관리 모드 닫기
     """.trimIndent()

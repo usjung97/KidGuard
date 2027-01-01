@@ -90,4 +90,10 @@ class ParentLinkTest {
         assertEquals(-3, KidStatus.clockDriftMinutes("23:58", 0, 1))
         assertEquals(1, KidStatus.clockDriftMinutes("00:00", 23, 59))
     }
+
+    @Test fun `status carries the app version`() {
+        val st = KidStatus.parse("[KidGuard] 폰시각 16:05 | DO=예 | VPN=켜짐 | 버전 0.4-poc | 마스터키 7개")!!
+        assertEquals("0.4-poc", st.version)
+        assertEquals(7, st.masterLeft)
+    }
 }

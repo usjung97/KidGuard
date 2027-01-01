@@ -52,6 +52,15 @@ class ParentStore private constructor(private val prefs: SharedPreferences) {
         set(v) = prefs.edit().putLong("status_at", v).apply()
     val lastStatus: KidStatus? get() = KidStatus.parse(lastStatusText)
 
+    /** 앱 업데이트: 마지막으로 받은 최신 릴리스 정보와 확인 시각. */
+    var updateManifestText: String
+        get() = prefs.getString("update_manifest", "")!!
+        set(v) = prefs.edit().putString("update_manifest", v).apply()
+    var updateCheckedAt: Long
+        get() = prefs.getLong("update_checked_at", 0)
+        set(v) = prefs.edit().putLong("update_checked_at", v).apply()
+    val updateManifest: kidguard.core.UpdateManifest? get() = kidguard.core.UpdateManifest.parse(updateManifestText)
+
     data class Entry(val atMs: Long, val outgoing: Boolean, val text: String)
 
     fun log(): List<Entry> {

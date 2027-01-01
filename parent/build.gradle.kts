@@ -17,6 +17,8 @@ android {
         // 자동 릴리스(.github/workflows/release.yml)가 태그와 빌드 번호를 넘겨준다.
         versionCode = (findProperty("kgVersionCode") as String?)?.toInt() ?: 1
         versionName = (findProperty("kgVersionName") as String?) ?: "0.1-poc"
+        // 앱 안 업데이트가 릴리스를 받을 GitHub 저장소 ("소유자/이름"). 비어 있으면 업데이트 기능이 꺼진다.
+        buildConfigField("String", "UPDATE_REPO", "\"${(findProperty("kgUpdateRepo") as String?).orEmpty()}\"")
     }
 
     // 서명: KIDGUARD_KEYSTORE 등 환경 변수가 있으면 그 고정 키로, 없으면 이 컴퓨터의 임시 디버그 키로.
@@ -34,6 +36,8 @@ android {
         // 기술 검증 기간에는 debug 빌드(검증용 해제 버튼 포함)를 배포하되, 고정 키가 있으면 그 키로 서명한다.
         getByName("debug") { if (keystore != null) signingConfig = signingConfigs.getByName("kidguard") }
     }
+
+    buildFeatures { buildConfig = true }
 
     testOptions {
         unitTests.isIncludeAndroidResources = true

@@ -164,6 +164,8 @@ class SmsGateTest {
         assertEquals(Command.Recover, p("RECOVER"))
         assertEquals(Command.RecoverCancel, p("recover cancel"))
         assertNull(p("RECOVER NOW"))
+        assertEquals(Command.Update, p("update"))
+        assertNull(p("UPDATE NOW"))
     }
 
     @Test fun `korean phone number formats are equal`() {
