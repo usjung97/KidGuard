@@ -123,7 +123,8 @@ jobs:
             A="$ANDROID_HOME/build-tools/$v/apksigner"
             [ -x "$A" ] || continue
             if OUT=$("$A" verify --print-certs out/kidguard-child.apk 2>&1); then
-              CERT=$(printf '%s\n' "$OUT" | grep -m1 'Signer #1 certificate SHA-256 digest' | awk '{print $NF}')
+              # 형식: "Signer #1 certificate SHA-256 digest: <hex>" (36 이하), "V2 Signer: certificate SHA-256 digest: <hex>" (37 이상)
+              CERT=$(printf '%s\n' "$OUT" | grep -m1 -E '^(Signer #1|V[0-9.]+ Signer:) certificate SHA-256 digest: [0-9a-fA-F]{64}$' | awk '{print $NF}')
               [ -n "$CERT" ] && { echo "apksigner $v: $CERT"; break; }
             fi
             echo "::warning::apksigner $v 로 서명을 읽지 못했습니다: $(printf '%s' "$OUT" | tail -3 | tr '\n' ' ')"
