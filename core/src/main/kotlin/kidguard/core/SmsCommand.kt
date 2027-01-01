@@ -236,7 +236,7 @@ object SmsGate {
         EXEMPT ADD 패키지 / EXEMPT DEL 패키지 / EXEMPTS: 필터 제외 앱
         ACCOUNTS 분: 계정 추가 허용 (0=닫기)
         SUSPEND 분|ALL: 보호 기능 일시 해제 / RESUME: 다시 켜기
-        RECOVER: 연결 키 분실 복구 요청 (24시간 뒤) / RECOVER CANCEL: 취소
+        RECOVER: 연결 키 분실 복구 요청 (24시간 뒤) / RECOVER CANCEL: 복구·완전 해제 요청 취소
         UPDATE: 새 버전 받아 설치 (인터넷 필요)
         MASTER NEW: 새 마스터키를 이메일로 / MASTER NEW APP: 보호자 앱으로 (인터넷 제어)
         MASTER OFF: 모두 없애기

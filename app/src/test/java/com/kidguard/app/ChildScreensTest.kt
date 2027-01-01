@@ -134,6 +134,33 @@ class ChildScreensTest {
         Shot.screen(a, "child-28-home-recovery-ready")
     }
 
+    @Test fun masterRelease() {
+        configure()
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        val release = kidguard.core.RecoveryWindow.Kind.RELEASE
+        org.junit.Assert.assertTrue(Recovery.request(ctx, "자녀 폰 화면", release).startsWith("완전 해제를 요청했습니다"))
+        org.junit.Assert.assertEquals(Recovery.Phase.WAITING, Recovery.phase(ctx))
+        org.junit.Assert.assertEquals(release, Recovery.kind(ctx))
+        // 한 번에 하나만: 연결 복구는 거절, 기다리는 동안 해제도 안 됨
+        org.junit.Assert.assertTrue(Recovery.request(ctx, "문자").contains("한 번에 하나만"))
+        org.junit.Assert.assertTrue(Recovery.release(ctx).single().startsWith("✗"))
+        var a = launch()
+        Shot.screen(a, "child-33-home-release-waiting")
+        // 24시간이 지나면 첫 화면에 완전 해제 카드
+        store.recoveryReadyAt = System.currentTimeMillis() - 60_000
+        a = launch()
+        Shot.screen(a, "child-34-home-release-ready")
+        org.junit.Assert.assertTrue(texts(a.window.decorView).contains("완전 해제"))
+        // RECOVER CANCEL 과 같은 취소 경로로 함께 취소된다
+        org.junit.Assert.assertEquals("완전 해제 요청을 취소했습니다", Recovery.cancel(ctx, "문자"))
+        org.junit.Assert.assertEquals(Recovery.Phase.NONE, Recovery.phase(ctx))
+        // 예전 버전에서 저장된 요청(종류 없음)은 연결 복구
+        store.recoveryReadyAt = System.currentTimeMillis() - 60_000
+        store.recoveryUntil = store.recoveryReadyAt + Recovery.WINDOW_MS
+        org.junit.Assert.assertEquals(kidguard.core.RecoveryWindow.Kind.LINK, Recovery.kind(ctx))
+        org.junit.Assert.assertTrue(Recovery.release(ctx).single().startsWith("✗"))
+    }
+
     private fun texts(v: android.view.View): String = when (v) {
         is android.widget.TextView -> v.text.toString() + "\n"
         is android.view.ViewGroup -> (0 until v.childCount).joinToString("") { texts(v.getChildAt(it)) }

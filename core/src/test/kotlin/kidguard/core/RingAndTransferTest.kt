@@ -57,3 +57,25 @@ class RingAndTransferTest {
         assertTrue(t.contains("8. ${codes[7]}"))
     }
 }
+
+class RecoveryWindowTest {
+    @Test fun `waits a day then opens for two days`() {
+        val r = RecoveryWindow.plan(RecoveryWindow.Kind.RELEASE, 1_000L)
+        val h = 3_600_000L
+        assertEquals(RecoveryWindow.Phase.WAITING, RecoveryWindow.phase(r.readyAt, r.until, 1_000L))
+        assertEquals(RecoveryWindow.Phase.WAITING, RecoveryWindow.phase(r.readyAt, r.until, 1_000L + 24 * h - 1))
+        assertEquals(RecoveryWindow.Phase.READY, RecoveryWindow.phase(r.readyAt, r.until, 1_000L + 24 * h))
+        assertEquals(RecoveryWindow.Phase.READY, RecoveryWindow.phase(r.readyAt, r.until, 1_000L + 72 * h - 1))
+        assertEquals(RecoveryWindow.Phase.NONE, RecoveryWindow.phase(r.readyAt, r.until, 1_000L + 72 * h))
+        assertEquals(RecoveryWindow.Phase.NONE, RecoveryWindow.phase(0, 0, 5))
+    }
+
+    @Test fun `old saved requests are link recovery`() {
+        assertEquals(RecoveryWindow.Kind.LINK, RecoveryWindow.Kind.of(null))
+        assertEquals(RecoveryWindow.Kind.RELEASE, RecoveryWindow.Kind.of("RELEASE"))
+    }
+
+    @Test fun `emergency codes still cannot release by sms`() {
+        assertTrue("RELEASE" in SmsGate.MASTER_FORBIDDEN)
+    }
+}

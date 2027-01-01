@@ -153,6 +153,10 @@ class Store private constructor(private val prefs: SharedPreferences) {
     var recoveryReadyAt by long(K_RECOVERY_READY)
     /** 복구 창이 닫히는 시각(ms). */
     var recoveryUntil by long(K_RECOVERY_UNTIL)
+    /** 요청 종류 (RecoveryWindow.Kind.word). 없으면 연결 복구 (예전 버전). */
+    var recoveryKind: String?
+        get() = prefs.getString(K_RECOVERY_KIND, null)
+        set(v) = prefs.edit().putString(K_RECOVERY_KIND, v).apply()
 
     // --- 받은 명령 기록 (KG 문자만, 코드는 가려서) ---
     data class CommandEntry(val atMs: Long, val from: String, val text: String, val result: String, val ok: Boolean)
@@ -262,6 +266,7 @@ class Store private constructor(private val prefs: SharedPreferences) {
         private const val K_SUSPEND_UNTIL = "suspend_until"
         private const val K_RECOVERY_READY = "recovery_ready"
         private const val K_RECOVERY_UNTIL = "recovery_until"
+        private const val K_RECOVERY_KIND = "recovery_kind"
         private const val K_CMD_LOG = "command_log"
         const val SUSPEND_FOREVER = Long.MAX_VALUE
         private const val K_MAIL_TO = "mail_to"

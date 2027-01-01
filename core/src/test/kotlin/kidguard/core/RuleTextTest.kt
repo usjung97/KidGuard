@@ -87,7 +87,7 @@ class RuleTextTest {
         assertEquals("관리 모드 열기", c("KG 123456"))
         assertEquals("비상 코드로 관리 모드 열기", c("KG ABCDE-FGHJK"))
         assertEquals("상태 확인", c("KG STATUS"))
-        assertEquals("연결 복구 취소", c("KG RECOVER CANCEL"))
+        assertEquals("복구·해제 요청 취소", c("KG RECOVER CANCEL"))
         assertEquals("앱 업데이트", c("KG UPDATE"))
         assertEquals("0.6-poc", ReplyParser.updatedVersion("[KidGuard] UPDATE: 완료 0.5-poc → 0.6-poc"))
         assertEquals(null, ReplyParser.updatedVersion("[KidGuard] UPDATE: 0.5-poc → 0.6-poc 설치 중"))

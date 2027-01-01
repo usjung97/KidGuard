@@ -187,13 +187,25 @@ class MainActivity : Activity() {
         return "$whenText · ${if (e.ok) "처리함" else e.result.substringBefore(':').ifEmpty { "처리 못함" }}"
     }
 
-    /** 보호자 연결 복구 상태 (요청됨 / 가능). */
+    /** 보호자 연결 복구·완전 해제 요청 상태 (요청됨 / 가능). */
     private fun addRecoveryStatus(target: LinearLayout) {
+        val release = Recovery.kind(this) == kidguard.core.RecoveryWindow.Kind.RELEASE
         when (Recovery.phase(this)) {
             Recovery.Phase.NONE -> Unit
             Recovery.Phase.WAITING -> target.addView(ui.notice(
-                "보호자 연결 복구가 요청되었습니다. ${Recovery.readyText(this)}부터 새 보호자 앱을 연결할 수 있습니다. 보호자에게 알렸습니다.", Tone.WARNING, "⏳"))
-            Recovery.Phase.READY -> target.addView(ui.card {
+                if (release) "비상 코드로 완전 해제가 요청되었습니다. ${Recovery.readyText(this)}부터 이 화면에서 완전 해제할 수 있습니다. 보호자에게 알렸습니다."
+                else "보호자 연결 복구가 요청되었습니다. ${Recovery.readyText(this)}부터 새 보호자 앱을 연결할 수 있습니다. 보호자에게 알렸습니다.", Tone.WARNING, "⏳"))
+            Recovery.Phase.READY -> if (release) target.addView(ui.card {
+                background = ui.rounded(Tone.DANGER.bg, 16)
+                addView(ui.text("🗑️  완전 해제", 17f, Tone.DANGER.fg, bold = true))
+                addView(ui.body("${Recovery.untilText(this@MainActivity)}까지 보호자 코드 없이 모든 보호를 지울 수 있습니다. 해제하면 관리 권한이 사라지고 앱을 지울 수 있게 됩니다. 보호자가 직접 해 주세요.").apply { setPadding(0, ui.dp(6), 0, 0) })
+                addView(ui.button("완전 해제", ButtonStyle.DANGER) {
+                    Dialogs.confirm(this@MainActivity, "완전 해제",
+                        "모든 제한과 관리 권한을 지웁니다. 이 앱에서는 다시 켤 수 없고, 다시 쓰려면 초기화 후 PC로 처음부터 등록해야 합니다. 보호자에게 알림이 갑니다.", "완전 해제") {
+                        Dialogs.result(this@MainActivity, "완전 해제", Recovery.release(this@MainActivity)); nav.home(); nav.refresh(force = true)
+                    }
+                })
+            }) else target.addView(ui.card {
                 background = ui.rounded(Tone.WARNING.bg, 16)
                 addView(ui.text("🔁  보호자 연결 복구", 17f, Tone.WARNING.fg, bold = true))
                 addView(ui.body("${Recovery.untilText(this@MainActivity)}까지 보호자 코드 없이 새 보호자 앱을 연결할 수 있습니다. 보호자가 직접 해 주세요.").apply { setPadding(0, ui.dp(6), 0, 0) })
@@ -579,10 +591,11 @@ class MainActivity : Activity() {
         addView(ui.notice("휴대폰을 추가하거나 앱을 다시 설치했다면 'QR 보기'를 쓰세요 (기존 보호자 폰도 계속 동작). " +
             "휴대폰을 잃어버렸다면 '새 키'로 다시 연결해 잃어버린 폰을 끊으세요.", Tone.NEUTRAL, "ℹ️"))
         if (Recovery.phase(this@MainActivity) != Recovery.Phase.NONE) {
-            addView(ui.sectionLabel("보호자 연결 복구"))
-            addView(ui.notice("복구가 요청되어 있습니다 (${Recovery.readyText(this@MainActivity)}부터 가능). 요청한 적이 없다면 취소하세요.", Tone.WARNING, "⏳"))
-            addView(ui.button("복구 요청 취소", ButtonStyle.DANGER) {
-                Dialogs.result(this@MainActivity, "복구 취소", listOf("✓ " + Recovery.cancel(this@MainActivity, "자녀 폰 보호자 설정"))); nav.refresh()
+            val label = Recovery.kind(this@MainActivity).label
+            addView(ui.sectionLabel(label))
+            addView(ui.notice("비상 코드로 $label 가 요청되어 있습니다 (${Recovery.readyText(this@MainActivity)}부터 가능). 요청한 적이 없다면 취소하세요.", Tone.WARNING, "⏳"))
+            addView(ui.button("$label 요청 취소", ButtonStyle.DANGER) {
+                Dialogs.result(this@MainActivity, "요청 취소", listOf("✓ " + Recovery.cancel(this@MainActivity, "자녀 폰 보호자 설정"))); nav.refresh()
             })
         }
     }
@@ -885,6 +898,9 @@ class MainActivity : Activity() {
             addView(ui.body("비상 코드로 '보호자 연결 복구'를 요청하면 24시간 뒤부터 이 휴대폰에서 새 보호자 앱을 연결할 수 있습니다. " +
                 "요청할 때와 가능해질 때 보호자에게 알림이 가고, 그 사이에 취소할 수 있습니다."))
             addView(ui.button("비상 코드로 복구 요청", ButtonStyle.SECONDARY) {
+                if (Recovery.phase(this@MainActivity) != Recovery.Phase.NONE) {
+                    Dialogs.result(this@MainActivity, "복구 요청", listOf("✗ " + Recovery.request(this@MainActivity, "자녀 폰 화면"))); return@button
+                }
                 Dialogs.input(this@MainActivity, "보호자 연결 복구", "비상 코드(10자리)를 넣어 주세요. 코드는 한 번만 쓸 수 있습니다.", "ABCDE-FGHJK", "",
                     InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS, "요청") { v ->
                     when (store.useMasterLocally(v)) {
@@ -895,6 +911,27 @@ class MainActivity : Activity() {
                 }
             })
         })
+        addView(ui.sectionLabel("앱을 완전히 지워야 할 때"))
+        addView(ui.card {
+            addView(ui.body("보호자 휴대폰과 Google OTP를 모두 쓸 수 없고 비상 코드만 있을 때 씁니다. 요청하면 24시간 뒤부터 48시간 동안 첫 화면에서 " +
+                "'완전 해제'를 할 수 있습니다 (새 보호자 앱 연결 없이). 요청할 때, 가능해질 때, 해제할 때 보호자에게 알림이 가고, 그 사이에 취소할 수 있습니다."))
+            addView(ui.button("비상 코드로 완전 해제 요청", ButtonStyle.SECONDARY) { askMasterRelease() })
+        })
+    }
+
+    /** 비상 코드로 완전 해제 요청 (24시간 대기). 코드가 맞아도 다른 요청이 있으면 코드를 쓰지 않는다. */
+    private fun askMasterRelease() {
+        if (Recovery.phase(this) != Recovery.Phase.NONE) {
+            Dialogs.result(this, "완전 해제 요청", listOf("✗ " + Recovery.request(this, "자녀 폰 화면", kidguard.core.RecoveryWindow.Kind.RELEASE))); return
+        }
+        Dialogs.input(this, "완전 해제 요청", "비상 코드(10자리)를 넣어 주세요. 코드는 한 번만 쓸 수 있습니다. 24시간 뒤부터 완전 해제할 수 있고, 보호자에게 알림이 갑니다.", "ABCDE-FGHJK", "",
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS, "요청") { v ->
+            when (store.useMasterLocally(v)) {
+                Store.CodeResult.OK -> { Dialogs.result(this, "완전 해제 요청", listOf("✓ " + Recovery.request(this, "자녀 폰 화면", kidguard.core.RecoveryWindow.Kind.RELEASE))); nav.home() }
+                Store.CodeResult.WRONG -> Dialogs.result(this, "완전 해제 요청", listOf("✗ 비상 코드가 맞지 않습니다 (이미 쓴 코드일 수 있습니다)"))
+                Store.CodeResult.LOCKED_OUT -> Dialogs.result(this, "완전 해제 요청", listOf("✗ 여러 번 틀려 1시간 동안 입력할 수 없습니다"))
+            }
+        }
     }
 
     // ================= 도우미 =================
