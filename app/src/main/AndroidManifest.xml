@@ -127,11 +127,6 @@
             android:exported="false" />
 
         <receiver
-            android:name=".SetupWatcher$Receiver"
-            android:directBootAware="true"
-            android:exported="false" />
-
-        <receiver
             android:name=".SuspendTimer$Receiver"
             android:directBootAware="true"
             android:exported="false" />

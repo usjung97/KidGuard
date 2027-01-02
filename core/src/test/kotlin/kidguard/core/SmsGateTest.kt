@@ -200,18 +200,19 @@ class MasterCodesTest {
 
     @Test fun `generates eight distinct well formed codes`() {
         assertEquals(8, codes.toSet().size)
-        codes.forEach { assertTrue(Regex("^[2-9A-HJKMNP-Z]{5}-[2-9A-HJKMNP-Z]{5}$").matches(it), it) }
+        codes.forEach { assertTrue(Regex("^[0-9]{6}$").matches(it), it); assertTrue(!MasterCodes.weak(it)) }
         assertEquals(8, book.remaining)
-        assertTrue(book.hashes.none { h -> codes.any { h.contains(it.replace("-", "")) } }) // 코드 자체는 저장 안 함
+        assertTrue(book.hashes.none { h -> codes.any { h.contains(it) } }) // 코드 자체는 저장 안 함
     }
 
     @Test fun `matching is forgiving about format`() {
         val c = codes[3]
         assertEquals(3, MasterCodes.match(c, book))
-        assertEquals(3, MasterCodes.match(c.lowercase().replace("-", " "), book))
+        assertEquals(3, MasterCodes.match(c.substring(0, 3) + " " + c.substring(3), book))
         assertNull(MasterCodes.match("ABCDE-FGHJK", book))
-        assertTrue(!MasterCodes.looksLike("123456"))
-        assertTrue(!MasterCodes.looksLike("2345623456")) // 숫자만은 마스터키가 아님
+        assertTrue(MasterCodes.looksLike("123456") && !MasterCodes.looksLikeLegacy("123456"))
+        assertTrue(!MasterCodes.looksLike("2345623456")) // 10자리 숫자는 비상 코드가 아님
+        assertTrue(MasterCodes.weak("000000") && MasterCodes.weak("123456") && MasterCodes.weak("654321") && !MasterCodes.weak("482913"))
     }
 
     @Test fun `used code is gone`() {
@@ -238,12 +239,34 @@ class SmsGateMasterTest {
 
     @Test fun `master code works from a borrowed phone`() {
         val o = send("KG ${codes[5]}")
-        assertTrue(reply(o).startsWith("마스터키로 관리 모드 열림"), reply(o))
-        assertTrue(reply(o).contains("남은 마스터키 7개"))
+        assertTrue(reply(o).startsWith("비상 코드로 관리 모드 열림"), reply(o))
+        assertTrue(reply(o).contains("남은 비상 코드 7개"))
         assertEquals(5, o.usedMasterIndex)
         assertTrue(o.state.viaMaster)
         // 같은 빌린 폰에서 이어서 명령
         assertEquals(Command.OpenInternet(60), assertIs<SmsAction.Run>(send("KG OPEN 60", state = o.state).action).command)
+    }
+
+    @Test fun `six digits from a guardian number try otp first then the emergency code`() {
+        val otp = Totp.code(secret, Totp.step(t0))
+        val o1 = send("KG $otp", from = parents[0])
+        assertTrue(reply(o1).startsWith("관리 모드 열림")); assertNull(o1.usedMasterIndex)
+        val o2 = send("KG ${codes[4]} OPEN 30", from = parents[0])
+        assertEquals(4, o2.usedMasterIndex); assertTrue(o2.state.viaMaster)
+        // 둘 다 틀리면 OTP 실패로만 센다
+        val o3 = send("KG 999999", from = parents[0])
+        assertEquals(1, o3.state.failures); assertEquals(0, o3.state.masterFailures)
+        // 다른 번호의 6자리는 비상 코드로만 본다 (OTP 가 맞아도 열리지 않음)
+        val o4 = send("KG $otp")
+        assertTrue(reply(o4).startsWith("비상 코드가 맞지 않습니다")); assertEquals(1, o4.state.masterFailures)
+    }
+
+    @Test fun `legacy ten character codes still work`() {
+        val salt = ByteArray(16)
+        val legacy = MasterCodes.Book(salt, emptyList())
+        // 예전 형식 문자는 예전 분기로 가고, 없는 코드면 비상 코드 실패
+        val o = SmsGate.handle("KG ABCDE-FGHJK", borrowed, t0, secret, parents, SessionState(), legacy)
+        assertTrue(reply(o).startsWith("비상 코드가 맞지 않습니다"))
     }
 
     @Test fun `master code with inline command`() {
@@ -274,13 +297,15 @@ class SmsGateMasterTest {
     }
 
     @Test fun `strangers still cannot use otp or plain commands`() {
-        assertEquals(SmsAction.Ignore, send("KG ${Totp.code(secret, Totp.step(t0))}").action)
+        // 다른 번호의 6자리는 비상 코드로만 본다: OTP 가 맞아도 관리 모드는 열리지 않는다
+        val o = send("KG ${Totp.code(secret, Totp.step(t0))}")
+        assertTrue(reply(o).startsWith("비상 코드가 맞지 않습니다")); assertTrue(!o.state.isOpenFor(borrowed, t0))
         assertEquals(SmsAction.Ignore, send("KG OPEN 30").action)
     }
 
     @Test fun `wrong master codes lock only the master path`() {
         var s = SessionState()
-        repeat(10) { s = send("KG ABCDE-FGHJK", state = s).state }
+        repeat(10) { s = send("KG 999999", state = s).state }
         assertTrue(s.masterLockoutUntilMs > t0)
         assertTrue(reply(send("KG ${codes[0]}", state = s)).contains("잠시 받지 않습니다"))
         // 부모 OTP는 영향 없음

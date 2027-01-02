@@ -117,7 +117,7 @@ object CommandGuide {
         appendLine("> 이 파일은 `core/src/main/kotlin/kidguard/core/CommandGuide.kt`에서 만듭니다 (`./gradlew :core:test`). 직접 고치지 마세요.")
         appendLine()
         appendLine("- **보호자 앱**의 `직접 명령 (고급)`에서는 명령만 넣으면 됩니다. `KG`와 코드는 앱이 붙입니다.")
-        appendLine("- **보호자 앱 없이 다른 폰에서** 보낼 때: `KG <OTP 6자리>`로 관리 모드(15분)를 열고 `KG 명령`, 또는 한 번에 `KG 123456 명령`. 비상 코드로는 `KG ABCDE-FGHJK 명령` (`MASTER NEW`·`MASTER OFF` 제외).")
+        appendLine("- **보호자 앱 없이 다른 폰에서** 보낼 때: `KG <OTP 6자리>`로 관리 모드(15분)를 열고 `KG 명령`, 또는 한 번에 `KG 123456 명령`. 비상 코드(숫자 6자리)로는 `KG 482913 명령` (빌린 폰에서도 됨) (`MASTER NEW`·`MASTER OFF` 제외).")
         appendLine()
         GROUPS.forEach { g ->
             appendLine("## ${g.title}")

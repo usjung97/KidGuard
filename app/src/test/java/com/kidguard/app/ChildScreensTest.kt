@@ -38,7 +38,7 @@ class ChildScreensTest {
             "APPS com.google.android.youtube 월-금 08:00-16:00\nLIMIT com.google.android.youtube,com.kakao.talk 90"
         store.saveAllowlist(DomainAllowlist(listOf("ebs.co.kr", "ebsi.co.kr", "mathpid.com")))
         store.exemptApps = setOf("com.kbstar.kbbank")
-        store.master = MasterCodes.generate().second
+        store.saveNewMaster(MasterCodes.generate().second)
         store.reportMinute = 21 * 60
         store.lastDecisionText = "제한 없음"
         shadowOf(context.getSystemService(DevicePolicyManager::class.java)).setDeviceOwner(KidGuardAdminReceiver.component(context))
@@ -82,12 +82,11 @@ class ChildScreensTest {
         configure()
         // 보호 시작 전: 빨간 카드와 상태, 비상 코드 확인 안내
         store.setupStep = 3
-        store.masterUnverified = true
         val a = launch()
         org.junit.Assert.assertEquals("보호 시작 전", a.state().short)
         Shot.screen(a, "child-43-home-before-start")
         // 비상 코드 확인: 코드는 쓰이지 않는다
-        val (codes, book) = MasterCodes.generate(); store.master = book
+        val (codes, book) = MasterCodes.generate(); store.saveNewMaster(book)
         org.junit.Assert.assertNotNull(MasterCodes.match(codes[2], store.master!!))
         org.junit.Assert.assertEquals(8, store.master!!.remaining)
         // 연결 QR에 보호자 번호가 실린다
@@ -230,13 +229,9 @@ class ChildScreensTest {
         org.junit.Assert.assertTrue(store.continueSetup)
         // 문자 권한은 관리 권한이 생기자마자 (여러 번 불러도 안전)
         repeat(2) { org.junit.Assert.assertTrue(PolicyManager(ctx).grantRuntimePermissions().none { it.startsWith("✗") }) }
-        // 기본 설정이 아직이면 지켜보고, 끝나면 연다
-        android.provider.Settings.Secure.putInt(ctx.contentResolver, "user_setup_complete", 0)
+        // 저절로 열지 않는다 (알림과 안내만). 사용자가 직접 연다
         QrSetup.continueToKidGuard(ctx)
-        android.provider.Settings.Secure.putInt(ctx.contentResolver, "user_setup_complete", 1)
-        SetupWatcher.Receiver().onReceive(ctx, android.content.Intent())
-        val started = shadowOf(ctx).nextStartedActivity
-        org.junit.Assert.assertEquals(MainActivity::class.java.name, started?.component?.className)
+        org.junit.Assert.assertNull(shadowOf(ctx).nextStartedActivity)
         // 아이콘으로 열어도 (continueSetup 과 상관없이) 처음 설정 1단계로
         store.continueSetup = false
         val a = launch()

@@ -58,8 +58,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         ui = Ui(this)
         nav = Navigator(this, ui)
-        // 확인 코드가 화면에 나오므로 화면 캡처·최근 앱 미리보기를 막는다.
-        window.setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE, android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        // 화면 캡처는 막지 않는다: 보호자 폰은 자녀가 몰래 보지 않는다고 본다 (보호자가 화면을 캡처해 기록·공유할 수 있게).
         setContentView(nav.root)
         nav.setRoot(homeScreen())
         askSmsPermission()
@@ -452,7 +451,7 @@ class MainActivity : Activity() {
             chips = ui.chips(emptyList()); drawChips()
             addView(ui.caption("보안 방식").apply { setPadding(ui.dp(2), ui.dp(12), 0, 0) })
             addView(chips)
-            addView(ui.notice("Wi-Fi 비밀번호가 QR 안에 그대로 들어갑니다. QR을 찍는 동안 다른 사람이 보지 않게 하고, 등록이 끝나면 이 화면을 닫으세요. (이 앱은 화면 캡처를 막습니다)", Tone.WARNING, "🔑"))
+            addView(ui.notice("Wi-Fi 비밀번호가 QR 안에 그대로 들어갑니다. QR을 찍는 동안 다른 사람이 보지 않게 하고, 등록이 끝나면 이 화면을 닫으세요. 캡처한 화면에도 비밀번호가 담기니 지워 두세요.", Tone.WARNING, "🔑"))
             addView(ui.buttons(
                 ui.button("QR에 넣기") { wifi = ProvisioningQr.Wifi(ssid.value, pass.edit.text.toString(), security); nav.replace(enrollQrScreen()) },
                 ui.button("빼기", ButtonStyle.SECONDARY) { wifi = ProvisioningQr.Wifi("", "", ProvisioningQr.Security.WPA); nav.replace(enrollQrScreen()) },
@@ -1397,7 +1396,7 @@ class MainActivity : Activity() {
                 })
             }
         }
-        addView(ui.caption("보호자 앱 없이 다른 폰에서 보낼 때: 'KG 123456 명령' (OTP 6자리), 또는 'KG ABCDE-FGHJK 명령' (비상 코드). 자세한 것은 저장소의 docs/COMMANDS.md.").apply { setPadding(ui.dp(4), ui.dp(16), 0, 0) })
+        addView(ui.caption("보호자 앱 없이 다른 폰에서 보낼 때: 'KG 123456 명령' (OTP 6자리), 또는 'KG 482913 명령' (비상 코드 6자리, 빌린 폰에서도). 자세한 것은 저장소의 docs/COMMANDS.md.").apply { setPadding(ui.dp(4), ui.dp(16), 0, 0) })
     }
 
     // ================= 보내기 =================

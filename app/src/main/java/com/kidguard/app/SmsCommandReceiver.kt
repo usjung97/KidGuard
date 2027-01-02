@@ -53,7 +53,7 @@ class SmsCommandReceiver : BroadcastReceiver() {
             is SmsAction.Reply -> {
                 Log.i(TAG, "reply to $sender: ${a.text.lineSequence().first()}")
                 StatusReport.send(context, sender, "[KidGuard] ${a.text}")
-                val ok = a.text.startsWith("관리 모드 열림") || a.text.startsWith("마스터키로 관리 모드") ||
+                val ok = a.text.startsWith("관리 모드 열림") || a.text.startsWith("비상 코드로 관리 모드") ||
                     a.text.startsWith("관리 모드를 닫았")
                 store.addCommandLog(Store.CommandEntry(now, sender, mask(body), a.text.lineSequence().first(), ok))
             }

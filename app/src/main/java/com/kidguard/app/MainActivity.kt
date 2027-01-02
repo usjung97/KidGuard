@@ -80,7 +80,7 @@ class MainActivity : Activity() {
      * QR 등록 뒤(QrSetup)뿐 아니라 아이콘으로 열었을 때도 같다.
      */
     internal fun continueAfterQr() {
-        if (store.continueSetup) { store.continueSetup = false; QrSetup.dismiss(this); SetupWatcher.stop(this) }
+        if (store.continueSetup) { store.continueSetup = false; QrSetup.dismiss(this) }
         if (autoSetupShown || store.isConfigured || !policy.isDeviceOwner || nav.depth > 1) return
         autoSetupShown = true
         resumeSetup()
@@ -97,7 +97,7 @@ class MainActivity : Activity() {
     internal fun resumeSetup() {
         when (store.setupStep) {
             1 -> nav.push(setupLink(first = true))
-            2 -> { if (shownCodes.isEmpty()) { val (codes, book) = MasterCodes.generate(); store.master = book; shownCodes = codes }; nav.push(setupMaster()) }
+            2 -> { if (shownCodes.isEmpty()) { val (codes, book) = MasterCodes.generate(); store.saveNewMaster(book); shownCodes = codes }; nav.push(setupMaster()) }
             3 -> nav.push(setupStart())
             else -> nav.push(setupContacts())
         }
@@ -230,12 +230,6 @@ class MainActivity : Activity() {
             addView(ui.text("📊  사용 시간 측정 권한이 없습니다", 17f, Tone.DANGER.fg, bold = true))
             addView(ui.body("앱 하루 사용 시간 규칙이 동작하지 않습니다. 설정에서 KidGuard를 켜 주세요.").apply { setPadding(0, ui.dp(6), 0, 0) })
             addView(ui.button("사용 시간 측정 권한 켜기") { openExternal(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) })
-        })
-        if (store.isConfigured && store.masterUnverified && store.master != null) target.addView(ui.card {
-            background = ui.rounded(Tone.WARNING.bg, 16)
-            addView(ui.text("🗝️  비상 코드를 확인하지 않았습니다", 17f, Tone.WARNING.fg, bold = true))
-            addView(ui.body("적어 둔 비상 코드 하나를 넣어 제대로 보관했는지 확인하세요. 코드는 쓰이지 않고 그대로 남습니다.").apply { setPadding(0, ui.dp(6), 0, 0) })
-            addView(ui.button("비상 코드 확인") { askMasterCheck() })
         })
         if (PermissionHelp.smsMissing(this@MainActivity)) target.addView(PermissionHelp.card(ui, this@MainActivity,
             "보호자의 명령 문자를 받고 답장하려면 필요합니다. 관리 권한을 등록하고 '보호 시작'을 누르면 자동으로 허용됩니다.", REQ_SMS) { openExternal(it) })
@@ -394,7 +388,7 @@ class MainActivity : Activity() {
                     if (first) {
                         guardianOpen = true; bumpGuardianTimer()
                         // 처음 설정 때는 항상 새 비상 코드를 만들어 보여 준다 (예전 코드는 무효)
-                        val (codes, book) = MasterCodes.generate(); store.master = book; shownCodes = codes
+                        val (codes, book) = MasterCodes.generate(); store.saveNewMaster(book); shownCodes = codes
                         nav.push(setupMaster())
                     } else {
                         if (recovery) { Recovery.completed(this@MainActivity); nav.home() } else nav.back()
@@ -441,29 +435,9 @@ class MainActivity : Activity() {
         }
         next = ui.button("다음") {
             if (!written) Dialogs.info(this@MainActivity, "먼저 보관해 두세요", "비상 코드는 이 화면을 지나면 다시 볼 수 없습니다. 종이에 적거나 '보호자 앱으로 받기'로 보관한 뒤 '보관했습니다'를 눌러 주세요.")
-            else askMasterCheck(setup = true)
+            else { shownCodes = emptyList(); nav.push(setupStart()) }
         }.apply { alpha = 0.4f }
         addView(next)
-    }
-
-    /**
-     * 보관한 비상 코드 하나를 다시 넣어 확인한다 (코드는 쓰지 않는다). 처음 설정에서는 건너뛸 수 있고,
-     * 건너뛰면 첫 화면에 안내가 남는다.
-     */
-    private fun askMasterCheck(setup: Boolean = false) {
-        val book = store.master ?: return
-        fun next() { if (setup) { shownCodes = emptyList(); nav.push(setupStart()) } else nav.refresh() }
-        val pick = (1..book.remaining).random()
-        Dialogs.input(this, "비상 코드 확인", if (setup) "적어 둔 코드 중 아무거나 하나(예: ${pick}번)를 보지 말고 종이·메모에서 옮겨 넣어 주세요." else "적어 둔 비상 코드 하나를 넣어 주세요. 코드는 쓰이지 않습니다.",
-            "ABCDE-FGHJK", "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS, "확인") { v ->
-            if (MasterCodes.match(v, book) != null) {
-                store.masterUnverified = false
-                Dialogs.toast(this, "✓ 맞습니다. 잘 보관했습니다"); next()
-            } else Dialogs.confirm(this, "코드가 맞지 않습니다", "적은 코드가 틀렸을 수 있습니다. 비상 코드는 보호자 폰을 쓸 수 없을 때 유일한 방법이니 다시 확인하세요." +
-                if (setup) "\n\n지금 확인하지 않고 넘어가면 첫 화면에 안내가 남습니다." else "", if (setup) "나중에 확인" else "닫기") {
-                if (setup) { store.masterUnverified = true; next() }
-            }
-        }
     }
 
     /** 이 폰의 시각과 자동 시간 (6자리가 맞지 않을 때 보여 준다). */
@@ -1006,7 +980,7 @@ class MainActivity : Activity() {
         })
         addView(ui.button("새 코드 8개 만들기") {
             Dialogs.confirm(this@MainActivity, "새 코드 만들기", "새 코드를 만들면 남은 코드는 모두 쓸 수 없게 됩니다.", "만들기") {
-                val (codes, book) = MasterCodes.generate(); store.master = book; shownCodes = codes
+                val (codes, book) = MasterCodes.generate(); store.saveNewMaster(book); shownCodes = codes
                 nav.push(codesScreen())
             }
         })
@@ -1145,7 +1119,7 @@ class MainActivity : Activity() {
     // ================= 비상 코드 (보호자 휴대폰을 쓸 수 없을 때) =================
 
     internal fun emergencyScreen(): Screen = Screen("보호자 휴대폰을 쓸 수 없을 때", autoRefresh = false) {
-        addView(ui.notice("보호자 휴대폰을 쓸 수 없을 때 10자리 비상 코드로 바로 합니다. 코드는 한 번만 쓸 수 있고, 쓰면 보호자 번호로 알림 문자가 갑니다.", Tone.WARNING, "🆘"))
+        addView(ui.notice("보호자 휴대폰을 쓸 수 없을 때 6자리 비상 코드로 바로 합니다. 코드는 한 번만 쓸 수 있고, 쓰면 보호자 번호로 알림 문자가 갑니다.", Tone.WARNING, "🆘"))
         addView(ui.sectionLabel("무엇을 할까요?"))
         addView(ui.chips(EmergencyAction.entries.map { a -> ui.chip(a.label, a == emergencyAction) { emergencyAction = a; nav.refresh(force = true) } }))
         addView(ui.caption(emergencyAction.help).apply { setPadding(ui.dp(4), ui.dp(8), 0, ui.dp(4)) })
@@ -1167,8 +1141,7 @@ class MainActivity : Activity() {
                     }
                     draw(); addView(box)
                 }
-                val code = ui.field("비상 코드", "ABCDE-FGHJK", "",
-                    InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
+                val code = Emergency.masterField(ui)
                 addView(code.view)
                 addView(ui.button(emergencyAction.button, if (emergencyAction == EmergencyAction.RELEASE) ButtonStyle.DANGER else ButtonStyle.PRIMARY) {
                     val run = {

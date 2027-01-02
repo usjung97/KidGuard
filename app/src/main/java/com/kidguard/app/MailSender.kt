@@ -49,7 +49,7 @@ object MailSender {
         val (codes, book) = MasterCodes.generate()
         return sendCodes(context, codes).fold(
             onSuccess = {
-                Store.get(context).master = book
+                Store.get(context).saveNewMaster(book)
                 "새 마스터키 ${codes.size}개를 ${mask(Store.get(context).mailTo)} 로 보냈습니다. 이전 마스터키는 무효"
             },
             onFailure = { "메일을 보내지 못해 이전 마스터키를 유지합니다: ${it.message ?: it.javaClass.simpleName}" },

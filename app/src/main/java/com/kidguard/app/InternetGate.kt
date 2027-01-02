@@ -78,7 +78,6 @@ class BootReceiver : BroadcastReceiver() {
             Recovery.migrate(context)
             Remote.start(context)
             SimWatch.check(context)
-            SetupWatcher.start(context) // QR 등록 뒤 기본 설정 중 재부팅했으면 다시 지켜본다
             // 앱 업데이트로 다시 시작됐으면 보호자에게 완료를 알린다. 아니면 혹시 풀어 둔 설치 제한만 되돌린다.
             if (replaced) Updates.onReplaced(context) else Updates.restoreUnknownSources(context)
         }

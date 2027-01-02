@@ -53,21 +53,13 @@ object QrSetup {
     }
 
     /**
-     * 휴대폰 기본 설정이 끝났으면 KidGuard 를 열고, 아직이면 알림을 남기고 끝날 때까지 지켜본다 (설정 마법사를 가리지 않게).
-     * Android 12+ 에서는 등록 완료 신호가 기본 설정이 끝나기 **전에** 오는 경우가 많아, 지켜보지 않으면 KidGuard 가 열리지 않았다.
+     * 등록이 끝남: 알림을 남긴다. KidGuard 를 저절로 열지는 않는다 (기기마다 막히는 경우가 많아 실기기에서 열리지 않았다).
+     * 사용자가 기본 설정을 마친 뒤 KidGuard 를 직접 열면 [Store.continueSetup] 덕분에 처음 설정이 바로 나온다.
      */
     fun continueToKidGuard(context: Context) {
         if (!Store.get(context).continueSetup) return
         grantNotifications(context)
         notify(context)
-        if (userSetupComplete(context)) open(context) else SetupWatcher.start(context)
-    }
-
-    /** Device Owner 는 백그라운드에서 화면을 열 수 있다. 막히면 알림이 남는다. */
-    fun open(context: Context) {
-        runCatching {
-            context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
-        }.onFailure { Log.w("KidGuard", "open after provisioning failed: $it") }
     }
 
     fun userSetupComplete(context: Context) =
@@ -81,7 +73,7 @@ object QrSetup {
         nm.notify(NOTE_ID, Notification.Builder(context, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_lock_lock)
             .setContentTitle("KidGuard 관리 권한이 등록되었습니다")
-            .setContentText("눌러서 처음 설정(4단계)을 이어서 하세요")
+            .setContentText("기본 설정을 마친 뒤 KidGuard를 열어 처음 설정을 하세요")
             .setContentIntent(open).setAutoCancel(true).build())
     }.onFailure { Log.w("KidGuard", "setup notification failed: $it") }
 
@@ -135,9 +127,10 @@ class ProvisioningActivity : Activity() {
         addView(ui.card {
             addView(ui.heading("이제 남은 순서"))
             addView(ui.body("1. '계속'을 눌러 휴대폰 기본 설정(Wi-Fi, 약관, 화면 잠금 등)을 마칩니다.\n" +
-                "2. 끝나면 KidGuard가 열리고 처음 설정 4단계(보호자 연락처 → 보호자 휴대폰 연결 → 비상 마스터키 → 보호 시작)가 이어집니다.\n" +
-                "3. KidGuard가 열리지 않으면 알림이나 앱 목록에서 KidGuard를 눌러 주세요.").apply { setPadding(0, ui.dp(6), 0, 0) })
+                "2. 홈 화면이 나오면 앱 목록에서 🛡️ KidGuard 아이콘을 직접 눌러 엽니다 (저절로 열리지 않습니다).\n" +
+                "3. 처음 설정 4단계(보호자 연락처 → 보호자 휴대폰 연결 → 비상 마스터키 → 보호 시작)가 바로 나옵니다.").apply { setPadding(0, ui.dp(6), 0, 0) })
         })
+        addView(ui.notice("기본 설정을 마치면 꼭 KidGuard를 직접 여세요. 열기 전까지는 보호가 켜지지 않습니다. 알림의 'KidGuard 관리 권한이 등록되었습니다'를 눌러도 열립니다.", Tone.WARNING, "👆"))
         addView(ui.notice("보호자 휴대폰(KidGuard 보호자 앱)을 옆에 준비해 주세요. 2단계에서 QR을 찍습니다.", Tone.INFO, "📱"))
         addView(ui.card {
             addView(ui.heading("기본 설정 중 주의"))

@@ -12,7 +12,7 @@ package kidguard.core
  *
  *   KG 123456 PAUSE 60        코드와 명령을 한 번에 보내도 된다
  *
- *   KG ABCDE-FGHJK            부모 폰이 없을 때: 종이에 적어 둔 1회용 마스터키 (빌린 폰에서도 됨)
+ *   KG 482913                 부모 폰이 없을 때: 종이에 적어 둔 1회용 비상 코드 6자리 (빌린 폰에서도 됨)
  *
  * 관리 모드는 코드를 보낸 그 번호에만 열린다. OTP 코드는 등록된 부모 번호에서만 받고,
  * 그 밖의 번호는 마스터키로 연 관리 모드가 아니면 무시한다.
@@ -273,6 +273,23 @@ object SmsGate {
     /** 짧은 명령 목록 (설명서 [CommandGuide] 에서 만든다). */
     val HELP: String get() = CommandGuide.helpText()
 
+    /** 비상 코드가 맞으면 (관리 모드를 연 상태, 쓴 코드 위치). 틀리거나 잠시 받지 않는 중이면 null. */
+    private fun tryMaster(code: String, s: SessionState, master: MasterCodes.Book?, nowMs: Long, sender: String): Pair<SessionState, Int>? {
+        if (nowMs < s.masterLockoutUntilMs) return null
+        val idx = master?.let { MasterCodes.match(code, it) } ?: return null
+        return s.copy(sender = sender, untilMs = nowMs + SESSION_MS, viaMaster = true, masterFailures = 0) to idx
+    }
+
+    private fun masterFailed(s: SessionState, nowMs: Long): SmsOutcome {
+        if (nowMs < s.masterLockoutUntilMs) return SmsOutcome(s, SmsAction.Reply("비상 코드를 여러 번 틀려 잠시 받지 않습니다"))
+        val fails = s.masterFailures + 1
+        val next = if (fails >= MASTER_MAX_FAILURES) s.copy(masterFailures = 0, masterLockoutUntilMs = nowMs + MASTER_LOCKOUT_MS) else s.copy(masterFailures = fails)
+        return SmsOutcome(next, SmsAction.Reply("비상 코드가 맞지 않습니다 (이미 쓴 코드일 수 있음)"))
+    }
+
+    private fun masterOpened(s: SessionState, master: MasterCodes.Book, idx: Int) =
+        SmsOutcome(s, SmsAction.Reply("비상 코드로 관리 모드 열림 (15분, 남은 비상 코드 ${master.remaining - 1}개). 명령을 보내세요. KG HELP"), idx)
+
     fun handle(
         body: String,
         sender: String,
@@ -292,44 +309,37 @@ object SmsGate {
         val first = rest.firstOrNull()
 
         when {
-            // 1) 마스터키: 어느 번호에서든 받는다.
-            first != null && MasterCodes.looksLike(first) -> {
-                if (nowMs < s.masterLockoutUntilMs) {
-                    return SmsOutcome(s, SmsAction.Reply("마스터키를 여러 번 틀려 잠시 받지 않습니다"))
-                }
-                val idx = master?.let { MasterCodes.match(first, it) }
-                if (idx == null) {
-                    val fails = s.masterFailures + 1
-                    s = if (fails >= MASTER_MAX_FAILURES) s.copy(masterFailures = 0, masterLockoutUntilMs = nowMs + MASTER_LOCKOUT_MS)
-                    else s.copy(masterFailures = fails)
-                    return SmsOutcome(s, SmsAction.Reply("마스터키가 맞지 않습니다 (이미 쓴 코드일 수 있음)"))
-                }
-                usedMaster = idx
-                s = s.copy(sender = sender, untilMs = nowMs + SESSION_MS, viaMaster = true, masterFailures = 0)
-                rest = rest.drop(1)
-                if (rest.isEmpty()) {
-                    val left = master.remaining - 1
-                    return SmsOutcome(s, SmsAction.Reply("마스터키로 관리 모드 열림 (15분, 남은 마스터키 ${left}개). 명령을 보내세요. KG HELP"), idx)
-                }
+            // 1) 예전 10자리 비상 코드: 어느 번호에서든 받는다.
+            first != null && MasterCodes.looksLikeLegacy(first) -> {
+                val r = tryMaster(first, s, master, nowMs, sender) ?: return masterFailed(s, nowMs)
+                s = r.first; usedMaster = r.second; rest = rest.drop(1)
+                if (rest.isEmpty()) return masterOpened(s, master!!, r.second)
             }
-            // 2) OTP 코드: 부모 번호에서만.
+            // 2) 6자리 숫자: 보호자 번호면 OTP 를 먼저, 아니면(또는 OTP 가 틀리면) 비상 코드.
             first != null && first.length == Totp.DIGITS && first.all(Char::isDigit) -> {
-                if (!isParent) return SmsOutcome(state, SmsAction.Ignore)
-                if (nowMs < s.lockoutUntilMs) {
-                    val min = (s.lockoutUntilMs - nowMs + 59_999) / 60_000
-                    return SmsOutcome(s, SmsAction.Reply("코드를 여러 번 틀려 ${min}분 뒤에 다시 시도하세요"))
-                }
-                val step = Totp.verify(secret, first, nowMs, s.lastUsedStep, PAST_STEPS, FUTURE_STEPS)
-                if (step == null) {
-                    val fails = s.failures + 1
-                    s = if (fails >= MAX_FAILURES) s.copy(failures = 0, lockoutUntilMs = nowMs + LOCKOUT_MS)
-                    else s.copy(failures = fails)
-                    return SmsOutcome(s, SmsAction.Reply("코드가 맞지 않습니다 (이미 쓴 코드이거나 시간이 지남). 새 코드로 보내 주세요"))
-                }
-                s = s.copy(sender = sender, untilMs = nowMs + SESSION_MS, lastUsedStep = step, failures = 0, viaMaster = false)
-                rest = rest.drop(1)
-                if (rest.isEmpty()) {
-                    return SmsOutcome(s, SmsAction.Reply("관리 모드 열림 (15분). 명령을 보내세요. 도움말: KG HELP"))
+                val step = if (isParent && nowMs >= s.lockoutUntilMs) Totp.verify(secret, first, nowMs, s.lastUsedStep, PAST_STEPS, FUTURE_STEPS) else null
+                if (step != null) {
+                    s = s.copy(sender = sender, untilMs = nowMs + SESSION_MS, lastUsedStep = step, failures = 0, viaMaster = false)
+                    rest = rest.drop(1)
+                    if (rest.isEmpty()) return SmsOutcome(s, SmsAction.Reply("관리 모드 열림 (15분). 명령을 보내세요. 도움말: KG HELP"))
+                } else {
+                    // 비상 코드가 없는 폰이면 다른 번호의 6자리는 그냥 무시한다 (예전처럼 답장하지 않음)
+                    if (!isParent && (master == null || master.remaining == 0)) return SmsOutcome(state, SmsAction.Ignore)
+                    val r = tryMaster(first, s, master, nowMs, sender)
+                    if (r == null) {
+                        if (!isParent) return masterFailed(s, nowMs)
+                        // 보호자 번호: OTP 가 틀린 것으로 센다 (비상 코드 실패 횟수는 그대로)
+                        if (nowMs < s.lockoutUntilMs) {
+                            val min = (s.lockoutUntilMs - nowMs + 59_999) / 60_000
+                            return SmsOutcome(s, SmsAction.Reply("코드를 여러 번 틀려 ${min}분 뒤에 다시 시도하세요"))
+                        }
+                        val fails = s.failures + 1
+                        s = if (fails >= MAX_FAILURES) s.copy(failures = 0, lockoutUntilMs = nowMs + LOCKOUT_MS)
+                        else s.copy(failures = fails)
+                        return SmsOutcome(s, SmsAction.Reply("코드가 맞지 않습니다 (이미 쓴 코드이거나 시간이 지남). 새 코드로 보내 주세요"))
+                    }
+                    s = r.first; usedMaster = r.second; rest = rest.drop(1)
+                    if (rest.isEmpty()) return masterOpened(s, master!!, r.second)
                 }
             }
             // 3) 열린 관리 모드 안의 명령.

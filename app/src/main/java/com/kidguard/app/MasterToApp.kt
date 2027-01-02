@@ -25,7 +25,7 @@ object MasterToApp {
                 RemoteCrypto.seal(secret, RemoteCrypto.Direction.TO_PARENT, MasterTransfer.message(codes), System.currentTimeMillis()))
         }.onFailure { Log.w("KidGuard", "codes to app failed: $it") }.isSuccess
         if (!sent) return "보호자 앱으로 보내지 못했습니다. $keep"
-        store.master = book
+        store.saveNewMaster(book)
         return "새 비상 코드 ${codes.size}개를 보호자 앱으로 보냈습니다. 이전 코드는 무효"
     }
 }

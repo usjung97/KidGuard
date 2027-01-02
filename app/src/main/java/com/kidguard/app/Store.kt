@@ -37,11 +37,6 @@ class Store private constructor(private val prefs: SharedPreferences) {
         get() = prefs.getString("own_number", "")!!
         set(v) = prefs.edit().putString("own_number", v.trim()).apply()
 
-    /** 처음 설정 3단계에서 비상 코드 다시 넣기를 건너뜀 → 첫 화면에 확인 안내. */
-    var masterUnverified: Boolean
-        get() = prefs.getBoolean("master_unverified", false)
-        set(v) = prefs.edit().putBoolean("master_unverified", v).apply()
-
     /** 처음 설정 진행 단계: -1 시작 전, 0~3 그 단계에서 멈춤, 4 끝남. 다시 열면 그 단계로 돌아간다. */
     var setupStep: Int
         get() = prefs.getInt("setup_step", -1)
@@ -253,6 +248,15 @@ class Store private constructor(private val prefs: SharedPreferences) {
         }
 
     val masterRemaining get() = master?.remaining ?: 0
+
+    /** 새로 만든 비상 코드 (6자리 숫자) 저장. */
+    fun saveNewMaster(book: MasterCodes.Book) { master = book; prefs.edit().putBoolean("master_legacy", false).apply() }
+
+    /**
+     * 남은 비상 코드가 예전 10자리 영문·숫자 코드인지 (업데이트 전에 만든 코드). 입력칸을 영문 자판으로 보여 준다.
+     * 새 코드를 만든 적이 없고 예전 코드가 남아 있으면 예전 코드다.
+     */
+    val masterLegacy: Boolean get() = prefs.getBoolean("master_legacy", master != null)
 
     /** 폰 화면에서 마스터키를 넣었을 때. 맞으면 그 코드를 지운다. */
     fun useMasterLocally(input: String, now: Long = System.currentTimeMillis()): CodeResult {

@@ -32,6 +32,12 @@ object Emergency {
             .forEach { StatusReport.send(context, it, text) }
     }
 
+    /** 비상 코드 입력칸: 6자리 숫자 자판. 업데이트 전에 만든 10자리 코드가 남아 있으면 영문 자판. */
+    fun masterField(ui: com.kidguard.ui.Ui) = if (Store.get(ui.context).masterLegacy)
+        ui.field("비상 코드", "ABCDE-FGHJK", "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS,
+            "업데이트 전에 만든 10자리 코드입니다. 새 코드를 만들면 6자리 숫자가 됩니다.")
+    else ui.field("비상 코드 (숫자 6자리)", "000000", "", InputType.TYPE_CLASS_NUMBER)
+
     /**
      * 비상 코드 화면 (자녀 폰 첫 화면과 잠금 화면이 함께 쓴다).
      * 비상 코드 입력 → 얼마 동안 → (선택) 인터넷도 → 풀기.
@@ -39,10 +45,9 @@ object Emergency {
      */
     fun build(ui: com.kidguard.ui.Ui, target: LinearLayout, dark: Boolean = false, onDone: (List<String>) -> Unit) {
         val context = ui.context
-        target.addView(ui.notice("보호자 휴대폰을 쓸 수 없을 때, 보호자에게 전화해 10자리 비상 코드를 받아 넣으세요. " +
+        target.addView(ui.notice("보호자 휴대폰을 쓸 수 없을 때, 보호자에게 전화해 6자리 비상 코드를 받아 넣으세요. " +
             "코드는 한 번만 쓸 수 있고, 쓰면 보호자에게 알림 문자가 갑니다.", com.kidguard.ui.Tone.WARNING, "🆘"))
-        val code = ui.field("비상 코드", "ABCDE-FGHJK", "",
-            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
+        val code = masterField(ui)
         target.addView(code.view)
         var minutes = 60
         var internet = false

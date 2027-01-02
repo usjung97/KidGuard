@@ -11,11 +11,16 @@ import javax.crypto.spec.PBEKeySpec
  * - 부모 폰을 쓸 수 없을 때를 위해 처음 설정 때 8개를 만들어 종이에 적어 둔다.
  * - 각 코드는 한 번 쓰면 사라진다. 아이에게 하나를 불러 줘도 그 코드는 다시 쓸 수 없다.
  * - 폰에는 코드 자체가 아니라 해시만 저장한다.
- * - 코드는 31종 문자 10자리(약 50비트)라 맞혀서 찾을 수 없다. 헷갈리는 0/O/1/I/L은 쓰지 않는다.
+ * - 코드는 숫자 6자리(보호자가 정한 방식: 불러 주고 적기 쉽게). 8개 중 하나를 맞힐 확률은 한 번에 12만5천분의 1이고,
+ *   틀리면 10번마다 1시간씩 받지 않으므로([SmsGate.MASTER_MAX_FAILURES]) 찍어서 맞히기는 어렵다.
+ * - OTP 코드와 모양이 같아서, 문자에서는 보호자 번호면 OTP 를 먼저 보고 아니면 비상 코드로 본다 ([SmsGate]).
+ * - 예전 버전의 10자리 영문·숫자 코드(ABCDE-FGHJK)도 그대로 받는다 (적어 둔 종이가 무효가 되지 않게).
  */
 object MasterCodes {
-    private const val ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
-    const val LENGTH = 10
+    /** 예전 10자리 코드의 글자 (헷갈리는 0/O/1/I/L 없음). */
+    private const val LEGACY_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+    private const val LEGACY_LENGTH = 10
+    const val LENGTH = 6
     const val COUNT = 8
     private const val ITERATIONS = 10_000
 
@@ -30,23 +35,34 @@ object MasterCodes {
     /** 새 코드 묶음. 사람이 볼 코드 목록과 폰에 저장할 [Book] 을 돌려준다. */
     fun generate(count: Int = COUNT, random: SecureRandom = SecureRandom()): Pair<List<String>, Book> {
         val salt = ByteArray(16).also { random.nextBytes(it) }
-        // 숫자만으로 된 코드는 OTP 코드와 헷갈리지 않도록 쓰지 않는다 (확률 약 100만분의 1).
-        fun one(): String = generateSequence { String(CharArray(LENGTH) { ALPHABET[random.nextInt(ALPHABET.length)] }) }
-            .first { it.any(Char::isLetter) }
-        val codes = List(count) { one() }
-        return codes.map { format(it) } to Book(salt, codes.map { hash(it, salt) })
+        // 서로 다르고, 000000·123456 처럼 너무 쉬운 코드는 쓰지 않는다.
+        val codes = LinkedHashSet<String>()
+        while (codes.size < count) {
+            val c = random.nextInt(1_000_000).toString().padStart(LENGTH, '0')
+            if (!weak(c)) codes += c
+        }
+        return codes.toList() to Book(salt, codes.map { hash(it, salt) })
     }
 
-    /** "ABCDE-FGHJK" 처럼 보기 좋게. */
-    fun format(code: String) = normalize(code)?.let { it.substring(0, 5) + "-" + it.substring(5) } ?: code
+    /** 같은 숫자 반복, 연속 숫자 (000000, 123456, 987654). */
+    internal fun weak(c: String) = c.toSet().size == 1 || c.zipWithNext().all { (a, b) -> b - a == 1 } || c.zipWithNext().all { (a, b) -> a - b == 1 }
 
-    /** 대소문자, 하이픈, 공백을 무시한다. 마스터키 형식이 아니면 null. */
+    /** 보여 줄 모양: 6자리는 그대로 ("482913"), 예전 코드는 "ABCDE-FGHJK". */
+    fun format(code: String) = normalize(code)?.let { if (it.length == LEGACY_LENGTH) it.substring(0, 5) + "-" + it.substring(5) else it } ?: code
+
+    /** 대소문자, 하이픈, 공백을 무시한다. 비상 코드 형식(6자리 숫자 또는 예전 10자리)이 아니면 null. */
     fun normalize(input: String): String? {
         val c = input.uppercase().filter { it != '-' && !it.isWhitespace() }
-        return c.takeIf { it.length == LENGTH && it.all { ch -> ch in ALPHABET } && it.any { ch -> ch.isLetter() } }
+        return c.takeIf { isNew(it) || isLegacy(it) }
     }
 
+    private fun isNew(c: String) = c.length == LENGTH && c.all(Char::isDigit)
+    private fun isLegacy(c: String) = c.length == LEGACY_LENGTH && c.all { ch -> ch in LEGACY_ALPHABET } && c.any { ch -> ch.isLetter() }
+
     fun looksLike(input: String) = normalize(input) != null
+
+    /** 예전 10자리 코드 모양 (6자리 숫자는 OTP 와 같은 모양이라 여기에 들지 않는다). */
+    fun looksLikeLegacy(input: String) = normalize(input)?.length == LEGACY_LENGTH
 
     /** 맞는 코드의 위치. 없으면 null. 쓴 코드는 호출자가 [Book.without] 으로 지워야 한다. */
     fun match(input: String, book: Book): Int? {
@@ -92,7 +108,7 @@ object MasterTransfer {
         return parse(m.body)
     }
 
-    /** "[KidGuard-CODES] ABCDE-FGHJK ..." → 코드 목록. 아니면 null. */
+    /** "[KidGuard-CODES] 482913 ..." → 코드 목록. 아니면 null. */
     fun parse(body: String): List<String>? {
         if (!body.startsWith(MESSAGE_PREFIX)) return null
         val codes = body.removePrefix(MESSAGE_PREFIX).trim().split(Regex("\\s+"))

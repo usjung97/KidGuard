@@ -89,7 +89,7 @@ object MasterMail {
             codes.forEachIndexed { i, c -> appendLine("${i + 1}. $c") }
             appendLine()
             appendLine("쓰는 법 (각 코드는 한 번만 쓸 수 있습니다)")
-            appendLine("- 빌린 휴대폰에서 자녀 폰으로 문자: KG ${codes.firstOrNull() ?: "ABCDE-FGHJK"}")
+            appendLine("- 빌린 휴대폰에서 자녀 폰으로 문자: KG ${codes.firstOrNull() ?: "482913"}")
             appendLine("  → 15분 동안 문자 관리 모드 (KG HELP 로 명령 보기)")
             appendLine("- 자녀에게 코드 하나를 불러 주고 자녀 폰 화면(잠금 화면 포함)에 넣게 하기")
             appendLine("  → 정한 시간 동안만 제한 해제")
