@@ -83,7 +83,24 @@ class MainActivity : Activity() {
         if (store.continueSetup) { store.continueSetup = false; QrSetup.dismiss(this); SetupWatcher.stop(this) }
         if (autoSetupShown || store.isConfigured || !policy.isDeviceOwner || nav.depth > 1) return
         autoSetupShown = true
-        nav.push(setupContacts())
+        resumeSetup()
+    }
+
+    /** 처음 설정 중 연결만 다시: 새 QR로 2단계부터. 관리 권한 등록은 다시 하지 않는다. */
+    private fun relinkDuringSetup() {
+        Dialogs.confirm(this, "연결만 다시 하기", "새 QR을 만들어 2단계부터 다시 합니다. 보호자 앱(연결 다시 하기)과 Google OTP 모두 새 QR로 다시 찍어야 합니다. 관리 권한은 그대로입니다.", "다시 하기") {
+            store.pendingSecret = Totp.newSecret(); nav.home(); nav.push(setupLink(first = true))
+        }
+    }
+
+    /** 처음 설정을 멈춘 단계부터 이어서. 2단계는 같은 QR(키를 새로 만들지 않음), 3단계는 비상 코드를 새로 만든다. */
+    internal fun resumeSetup() {
+        when (store.setupStep) {
+            1 -> nav.push(setupLink(first = true))
+            2 -> { if (shownCodes.isEmpty()) { val (codes, book) = MasterCodes.generate(); store.master = book; shownCodes = codes }; nav.push(setupMaster()) }
+            3 -> nav.push(setupStart())
+            else -> nav.push(setupContacts())
+        }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -147,12 +164,18 @@ class MainActivity : Activity() {
             addView(ui.card {
                 addView(ui.heading("처음 설정"))
                 addView(ui.body("보호자가 이 휴대폰에서 직접 설정합니다. 보호자 휴대폰도 함께 준비해 주세요. 4단계, 약 5분 걸립니다.").apply { setPadding(0, ui.dp(6), 0, 0) })
-                addView(ui.button("처음 설정 시작") { nav.push(setupContacts()) })
+                addView(ui.button(if (store.setupStep in 0..3) "처음 설정 이어서 하기 (${store.setupStep + 1}/4단계)" else "처음 설정 시작") { resumeSetup() })
             })
             addVersionFooter(this)
             return@Screen
         }
 
+        if (store.setupStep in 2..3) addView(ui.card {
+            background = ui.rounded(Tone.WARNING.bg, 16)
+            addView(ui.text("🧭  처음 설정을 마저 하세요 (${store.setupStep + 1}/4단계)", 17f, Tone.WARNING.fg, bold = true))
+            addView(ui.body(if (store.setupStep == 2) "비상 마스터키를 적고 '보호 시작'까지 해야 보호가 켜집니다." else "'보호 시작'을 눌러야 보호가 켜집니다.").apply { setPadding(0, ui.dp(6), 0, 0) })
+            addView(ui.button("이어서 하기") { resumeSetup() })
+        })
         addView(ui.sectionLabel("지금 상태"))
         addView(ui.card {
             addView(ui.fact("인터넷", internetText()))
@@ -292,6 +315,10 @@ class MainActivity : Activity() {
         val name = ui.field("자녀 이름 (선택)", "예: 첫째", store.childName, InputType.TYPE_CLASS_TEXT,
             "보호자 앱과 Google OTP에서 이 이름으로 보입니다. 자녀가 여럿이면 꼭 넣어 주세요.")
         addView(name.view)
+        val own = ui.field("이 폰 번호 (자녀 폰)", "010-0000-0000", store.ownNumber.ifBlank { SimWatch.ownNumber(this@MainActivity)?.let { kidguard.core.PhoneNumbers.format(it) }.orEmpty() },
+            InputType.TYPE_CLASS_PHONE, "연결 QR에 들어가 보호자 앱이 따로 입력하지 않아도 됩니다. 비어 있으면 보호자 앱에서 넣습니다.")
+        addView(own.view)
+        store.setupStep = maxOf(store.setupStep, 0)
         addView(ui.button("다음") {
             if (PermissionHelp.smsMissing(this@MainActivity)) {
                 Dialogs.info(this@MainActivity, "문자 권한이 필요합니다", "보호자 폰과 문자로 주고받으려면 문자 권한이 있어야 합니다. 위 안내의 '권한 요청'으로 허용해 주세요.")
@@ -300,6 +327,7 @@ class MainActivity : Activity() {
             val numbers = parseNumbers(f.value) ?: return@button
             store.parentNumbers = numbers
             store.childName = name.value
+            store.ownNumber = own.value
             if (store.pendingSecret == null) store.pendingSecret = Totp.newSecret()
             nav.push(setupLink(first = true))
         })
@@ -318,12 +346,13 @@ class MainActivity : Activity() {
     internal fun setupLink(first: Boolean, recovery: Boolean = false): Screen = Screen(
         when { first -> "처음 설정"; recovery -> "보호자 연결 복구"; else -> "보호자 앱 다시 연결 (새 키)" }, autoRefresh = false,
     ) {
-        if (first) addView(ui.steps(1, steps))
+        if (first) { addView(ui.steps(1, steps)); store.setupStep = 1 }
+        // 나갔다 와도 같은 QR (키를 새로 만들지 않음): 보호자 앱이 이미 찍은 키가 그대로 맞는다
         val secret = store.pendingSecret ?: Totp.newSecret().also { store.pendingSecret = it }
         addView(ui.notice("보호자 휴대폰의 'KidGuard 보호자' 앱에서 'QR 찍기'를 눌러 아래 QR을 찍으세요. (휴대폰 기본 카메라로 찍어 그 앱으로 열어도 됩니다)", Tone.INFO, "📷"))
         addView(ui.card {
             gravity = Gravity.CENTER_HORIZONTAL
-            addView(ImageView(this@MainActivity).apply { setImageBitmap(qr(Totp.uri(secret, store.childName.ifBlank { kidguard.core.KidDirectory.DEFAULT_NAME }), 640)); adjustViewBounds = true },
+            addView(ImageView(this@MainActivity).apply { setImageBitmap(qr(kidguard.core.OtpLink.build(secret, store.childName, store.ownNumber.ifBlank { SimWatch.ownNumber(this@MainActivity).orEmpty() }), 640)); adjustViewBounds = true },
                 LinearLayout.LayoutParams(ui.dp(240), ui.dp(240)))
             addView(ui.caption("QR이 안 되면 보호자 앱 '연결 설정'에 이 키를 직접 넣으세요").apply { gravity = Gravity.CENTER; setPadding(0, ui.dp(8), 0, ui.dp(4)) })
             val groups = Base32.encode(secret).chunked(4)
@@ -366,6 +395,8 @@ class MainActivity : Activity() {
 
     internal fun setupMaster(): Screen = Screen("처음 설정", autoRefresh = false) {
         addView(ui.steps(2, steps))
+        store.setupStep = 2
+        addView(ui.button("연결만 다시 하기 (2단계로, 관리 권한은 그대로)", ButtonStyle.TEXT) { relinkDuringSetup() })
         addView(ui.notice("보호자 휴대폰과 연결되었습니다. 이제 보호자 앱에서 '연결 시험'을 해 보세요 (인터넷이 없으면 문자로 확인합니다).", Tone.SUCCESS, "📡"))
         addView(ui.notice("보호자 휴대폰을 잃어버리거나 쓸 수 없을 때 쓰는 1회용 비상 코드입니다. 지금만 보입니다. 종이에 적거나, 보호자 앱으로 받아 보호자의 메일·메모에 보관하세요.", Tone.WARNING, "🗝️"))
         addCodes(this)
@@ -392,6 +423,8 @@ class MainActivity : Activity() {
 
     internal fun setupStart(): Screen = Screen("처음 설정") {
         addView(ui.steps(3, steps))
+        store.setupStep = maxOf(store.setupStep, 3)
+        addView(ui.button("연결만 다시 하기 (2단계로, 관리 권한은 그대로)", ButtonStyle.TEXT) { relinkDuringSetup() })
         addView(ui.notice("아래 항목을 확인한 뒤 '보호 시작'을 누르세요. 결과가 팝업으로 나옵니다.", Tone.INFO, "✅"))
         val usage = UsageReader.hasAccess(this@MainActivity)
         val owner = policy.isDeviceOwner
@@ -412,7 +445,7 @@ class MainActivity : Activity() {
             val log = policy.applyBaseline()
             Dialogs.result(this@MainActivity, "보호 시작", log)
             // 관리 권한이 없으면 보통 계정이 남아 등록 명령이 실패한 것: 등록 전 점검으로 안내
-            if (log.none { it.startsWith("✗ 관리 권한") }) nav.home() else nav.push(ownerGuideScreen())
+            if (log.none { it.startsWith("✗ 관리 권한") }) { store.setupStep = 4; nav.home() } else nav.push(ownerGuideScreen())
         })
     }
 
@@ -722,6 +755,8 @@ class MainActivity : Activity() {
             typeface = android.graphics.Typeface.MONOSPACE; setTextIsSelectable(true)
             background = ui.rounded(0xFFEDEFF3.toInt(), 8); setPadding(ui.dp(10), ui.dp(8), ui.dp(10), ui.dp(8))
         }
+        addView(ui.notice("관리 권한이 이미 있으면(확인됨) 다시 등록하지 마세요. 연결이 안 될 때는 처음 설정의 '연결만 다시 하기'로 연결 키만 새로 만듭니다. " +
+            "QR 등록(시작 화면 6번 누르기)은 공장 초기화 직후에만 되고, PC(adb) 등록은 계정이 없을 때 언제든 됩니다.", Tone.NEUTRAL, "ℹ️"))
         if (!owner) addView(ui.card {
             addView(ui.heading("완전 해제 뒤 다시 등록할 때"))
             addView(ui.body("완전 해제 직후에는 USB 디버깅을 다시 켤 수 있고 초기화도 막혀 있지 않습니다. 두 길 중 하나를 고르세요.\n" +

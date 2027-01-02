@@ -50,11 +50,10 @@ class ParentScreensTest {
     @Test fun firstRun() {
         val a = launch()
         Shot.screen(a, "parent-01-home-first-run")
-        a.nav.push(a.onboardNumber()); Shot.screen(a, "parent-02-connect-1-number")
+        a.startLink(); Shot.screen(a, "parent-02-connect-1-qr")
         store.kidNumber = "010-9876-5432"
-        a.nav.push(a.onboardKey()); Shot.screen(a, "parent-03-connect-2-key")
-        store.secret = Totp.newSecret()
-        a.nav.push(a.onboardConfirm()); Shot.screen(a, "parent-04-connect-3-code")
+        store.pendingSecret = Totp.newSecret()
+        a.nav.push(a.onboardConfirm()); Shot.screen(a, "parent-02-connect-4-code")
     }
 
     @Test fun screens() {
@@ -183,6 +182,43 @@ class ParentScreensTest {
         a.nav.push(a.commandGuideScreen()); Shot.screen(a, "parent-41-command-guide")
         a.commandDraft = "RULE ADD DEVICE 월-금 22:00-07:00"
         a.nav.back(); a.nav.replace(a.advancedScreen()); Shot.screen(a, "parent-21-advanced")
+    }
+
+    @Test fun resumableLinking() {
+        // 새 자녀: QR 에 이름·번호가 있으면 번호 입력 없이 확인만
+        val a = launch()
+        a.startLink()
+        val kidSecret = Totp.newSecret()
+        a.saveScannedKey(kidguard.core.OtpLink.build(kidSecret, "첫째", "010-2222-3333"), ask = false)
+        org.junit.Assert.assertEquals("010-2222-3333".filter { it.isDigit() }, store.kidNumber)
+        org.junit.Assert.assertEquals("첫째", store.kidName)
+        org.junit.Assert.assertEquals("NUMBER", store.linkStep)
+        Shot.screen(a, "parent-02-connect-2-number")
+        a.nav.push(a.onboardOtp()); Shot.screen(a, "parent-02-connect-3-otp")
+        // 앱을 닫았다 열면: 이어서 하기 / 취소
+        store.linkStep = "OTP"
+        val b = launch()
+        Shot.screen(b, "parent-42-home-link-resume")
+        // 자녀 폰의 첫 답장 = 연결됨
+        store.linkStep = "TEST"
+        Link.onReply(app, "[KidGuard] STATUS: [KidGuard] 폰시각 10:00 | DO=예")
+        org.junit.Assert.assertNull(store.linkStep)
+
+        // 연결 다시 하기: 새 키는 연결 시험 전까지 따로, 취소하면 기존 키 그대로
+        b.startRelink()
+        b.saveScannedKey(kidguard.core.OtpLink.build(Totp.newSecret(), "첫째", null), ask = false)
+        org.junit.Assert.assertTrue(store.secret!!.contentEquals(kidSecret))
+        org.junit.Assert.assertNotNull(store.pendingSecret)
+        b.cancelLink()
+        org.junit.Assert.assertNull(store.pendingSecret)
+        org.junit.Assert.assertTrue(store.secret!!.contentEquals(kidSecret))
+        org.junit.Assert.assertNull(store.linkStep)
+
+        // 새 자녀 연결을 취소하면 그 자녀만 지워진다
+        val second = Kids.add(app)
+        b.startLink(); b.cancelLink()
+        org.junit.Assert.assertFalse(second in Kids.ids(app))
+        org.junit.Assert.assertTrue(ParentStore.forKid(app, Kids.FIRST).isConfigured)
     }
 
     @Test fun receivedCodes() {

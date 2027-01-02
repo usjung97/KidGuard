@@ -275,3 +275,20 @@ class CommandGuideTest {
         assertTrue(CommandGuide.markdown().contains("## 위험"))
     }
 }
+
+class OtpLinkTest {
+    @Test fun `qr carries name and number`() {
+        val s = Totp.newSecret()
+        val uri = OtpLink.build(s, "첫째", "010-1234-5678")
+        val p = OtpLink.parse(uri)!!
+        assertTrue(p.secret.contentEquals(s))
+        assertEquals("첫째", p.name)
+        assertEquals("01012345678", p.number)
+        assertTrue("kgnum" !in OtpLink.forAuthenticator(uri))
+        assertTrue(OtpLink.forAuthenticator(uri).startsWith(Totp.uri(s, "첫째")))
+        // 번호를 못 읽은 폰, 예전 QR
+        assertNull(OtpLink.parse(OtpLink.build(s, "", null))!!.number)
+        assertNull(OtpLink.parse(Totp.uri(s, "자녀 폰"))!!.name)
+        assertNull(OtpLink.parse("https://x"))
+    }
+}

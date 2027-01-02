@@ -32,6 +32,16 @@ class Store private constructor(private val prefs: SharedPreferences) {
         get() = prefs.getString("child_name", "")!!
         set(v) = prefs.edit().putString("child_name", v.trim()).apply()
 
+    /** 이 폰(자녀 폰)의 번호: 처음 설정 1단계에서 확인. 연결 QR에 넣어 보호자 앱이 따로 입력하지 않게 한다. */
+    var ownNumber: String
+        get() = prefs.getString("own_number", "")!!
+        set(v) = prefs.edit().putString("own_number", v.trim()).apply()
+
+    /** 처음 설정 진행 단계: -1 시작 전, 0~3 그 단계에서 멈춤, 4 끝남. 다시 열면 그 단계로 돌아간다. */
+    var setupStep: Int
+        get() = prefs.getInt("setup_step", -1)
+        set(v) = prefs.edit().putInt("setup_step", v).apply()
+
     /** 마지막으로 본 유심 구분 값 ([SimWatch]). */
     var simKey: String
         get() = prefs.getString("sim_key", "")!!

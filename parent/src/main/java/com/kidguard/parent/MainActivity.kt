@@ -116,8 +116,11 @@ class MainActivity : Activity() {
     }
 
     /** 1초마다: 코드 화면의 숫자, 응답 대기 중이면 첫 화면의 경과 시간. */
+    /** 코드 카드가 연결 중인 새 키의 숫자를 보일지 (연결 4단계). */
+    private var codeUsesLinkKey = false
+
     private fun tick() {
-        val secret = store.secret
+        val secret = if (codeUsesLinkKey) linkSecret else store.secret
         codeView?.let { v ->
             if (secret != null) {
                 val now = System.currentTimeMillis()
@@ -136,7 +139,31 @@ class MainActivity : Activity() {
 
     internal fun homeScreen(): Screen = Screen("KidGuard 보호자", "자녀 폰 관리") {
         codeView = null
+        codeUsesLinkKey = false
         addKidSwitcher(this)
+        // 연결 중에 멈췄으면: 이어서 하기 / 취소
+        store.linkStep?.let { step ->
+            addView(ui.card {
+                background = ui.rounded(Tone.WARNING.bg, 16)
+                val n = when (step) { "QR" -> 1; "NUMBER" -> 2; "OTP" -> 3; "CODE" -> 4; else -> 4 }
+                addView(ui.text(if (step == "TEST") "📡  ${store.kidName}: 연결 시험 전입니다" else "🧭  ${store.kidName} 연결을 마저 하세요 ($n/4)", 17f, Tone.WARNING.fg, bold = true))
+                addView(ui.body(if (store.linkIsNew) "연결 시험에 성공해야 연결이 끝납니다." else "연결 다시 하기 중입니다. 연결 시험 전까지 지금 연결이 그대로 동작합니다.").apply { setPadding(0, ui.dp(6), 0, 0) })
+                addView(ui.buttons(
+                    ui.button(if (step == "TEST") "연결 시험" else "이어서 하기") { resumeLink() },
+                    ui.button("취소", ButtonStyle.SECONDARY) {
+                        Dialogs.confirm(this@MainActivity, "연결 취소", if (store.linkIsNew) "연결 중인 ${store.kidName}을(를) 지웁니다. 다른 자녀에는 영향이 없습니다." else "새 키를 버리고 지금 연결을 그대로 씁니다.", "취소하기") { cancelLink() }
+                    },
+                ))
+            })
+        }
+        // 예비 열쇠(Google OTP)를 나중에 하기로 했으면
+        if (store.isConfigured && !store.otpBackup && store.linkStep == null) addView(ui.card(12) {
+            addView(ui.notice("예비 열쇠(Google OTP)가 없습니다. 이 휴대폰을 잃으면 비상 코드 없이는 자녀 폰을 다시 열 수 없습니다.", Tone.WARNING, "🔑"))
+            addView(ui.buttons(
+                ui.button("Google OTP에 등록") { addToGoogleOtp() },
+                ui.button("등록했어요", ButtonStyle.SECONDARY) { store.otpBackup = true; nav.refresh(force = true) },
+            ))
+        })
         if (PermissionHelp.smsMissing(this@MainActivity)) addView(PermissionHelp.card(ui, this@MainActivity,
             "자녀 폰으로 명령 문자를 보내고 답장을 읽으려면 필요합니다.", REQ_SMS))
         if (parentUpdateAvailable()) addView(ui.card(12) {
@@ -148,7 +175,7 @@ class MainActivity : Activity() {
             addView(ui.card {
                 addView(ui.heading("준비물"))
                 addView(ui.body("• KidGuard가 설치된 자녀 폰\n• 이 휴대폰의 문자 권한\n• 이 휴대폰의 화면 잠금(PIN·지문)").apply { setPadding(0, ui.dp(6), 0, 0) })
-                addView(ui.button("연결 시작") { nav.push(onboardNumber()) })
+                addView(ui.button("연결 시작") { startLink() })
             })
             addView(ui.card {
                 addView(ui.heading("자녀 폰에 아직 KidGuard가 없다면"))
@@ -503,7 +530,7 @@ class MainActivity : Activity() {
         Kids.dropEmpty(this)
         Kids.add(this)
         nav.setRoot(homeScreen())
-        nav.push(onboardNumber())
+        startLink()
     }
 
     /** 첫 화면: 지금 제어하는 자녀 폰의 이름과 번호. 누르면 전화 걸기·번호 바꾸기. */
@@ -567,15 +594,81 @@ class MainActivity : Activity() {
 
     // ================= 연결 (처음 한 번) =================
 
-    private val steps = listOf("자녀 폰 번호", "자녀 폰과 연결", "연결 확인")
+    private val steps = listOf("QR 찍기", "자녀 폰 번호", "Google OTP", "6자리 확인")
 
-    internal fun onboardNumber(): Screen = Screen("자녀 폰과 연결", autoRefresh = false) {
+    /** 새 자녀 연결 시작 (이 자녀 저장소에서). */
+    internal fun startLink() {
+        store.linkStep = "QR"; store.linkIsNew = true
+        nav.push(onboardKey())
+    }
+
+    /** 기존 자녀의 연결 다시 하기: 새 키는 연결 시험 전까지 따로 두고, 기존 키로 계속 동작한다. */
+    internal fun startRelink() {
+        store.linkStep = "QR"; store.linkIsNew = false; store.pendingSecret = null
+        nav.push(onboardKey())
+    }
+
+    /** 멈춘 단계부터 이어서. */
+    internal fun resumeLink() {
+        when (store.linkStep) {
+            "NUMBER" -> nav.push(onboardNumber())
+            "OTP" -> nav.push(onboardOtp())
+            "CODE" -> nav.push(onboardConfirm())
+            "TEST" -> startConnectionTest()
+            else -> nav.push(onboardKey())
+        }
+    }
+
+    /** 연결 중인 것을 취소: 새 자녀면 지우고, 연결 다시 하기면 새 키만 버린다 (기존 키 그대로). */
+    internal fun cancelLink() {
+        if (store.linkIsNew) {
+            val id = store.kidId
+            Kids.remove(this, id)
+        } else { store.pendingSecret = null; store.linkStep = null; store.linkUri = null }
+        nav.setRoot(homeScreen())
+    }
+
+    /** 연결 QR 의 키: 연결 다시 하기 중이면 새 키, 아니면 지금 키. */
+    private val linkSecret: ByteArray? get() = store.pendingSecret ?: store.secret
+
+    /** 1. 자녀 폰의 연결 QR 찍기 (QR에 자녀 이름과 번호도 들어 있다). */
+    internal fun onboardKey(): Screen = Screen("자녀 폰과 연결", autoRefresh = false) {
         addView(ui.steps(0, steps))
-        addView(ui.notice("자녀 폰의 전화번호를 넣어 주세요. 이 번호로 명령 문자를 보내고, 이 번호에서 온 답장만 읽습니다.", Tone.INFO, "📞"))
-        val f = ui.field("자녀 폰 번호", "010-1234-5678", store.kidNumber, InputType.TYPE_CLASS_PHONE)
+        addView(ui.notice("자녀 폰 KidGuard의 '보호자 휴대폰 연결' 화면(처음 설정 2단계, 또는 보호자 설정 → 보호자 연락처와 연결)에 QR을 띄우고 찍으세요.", Tone.INFO, "📱"))
+        addView(ui.button("📷  QR 찍기") { scanQr() })
+        addView(ui.card {
+            addView(ui.heading("QR이 안 될 때: 키 직접 입력"))
+            val key = ui.field("자녀 폰 QR 아래의 키", "ABCD EFGH …", "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS, "띄어쓰기는 상관없습니다.")
+            addView(key.view)
+            addView(ui.button("키 저장", ButtonStyle.SECONDARY) {
+                val k = Base32.decode(key.value)
+                if (k == null || k.size < 10) Dialogs.info(this@MainActivity, "키를 확인해 주세요", "자녀 폰에 보이는 영문·숫자 키를 그대로 넣어 주세요.")
+                else acceptKey(k, Totp.uri(k, store.kidName), null)
+            })
+        })
+        addView(ui.button("연결 취소", ButtonStyle.TEXT) { cancelLink() })
+    }
+
+    /** 찍은(또는 입력한) 키를 받아 다음 단계로. 연결 다시 하기면 새 키는 따로 둔다. */
+    private fun acceptKey(secret: ByteArray, uri: String, number: String?) {
+        if (store.linkIsNew || store.secret == null) { store.secret = secret; store.link = ParentLink.State() } else store.pendingSecret = secret
+        store.linkUri = uri
+        kidguard.core.KidDirectory.nameFromOtpUri(uri)?.let { if (store.kidName == kidguard.core.KidDirectory.DEFAULT_NAME) store.kidName = it }
+        if (number != null && store.kidNumber.isBlank()) store.kidNumber = number
+        store.linkStep = "NUMBER"
+        nav.push(onboardNumber())
+    }
+
+    /** 2. 자녀 폰 번호 (QR에 있으면 확인만). */
+    internal fun onboardNumber(): Screen = Screen("자녀 폰과 연결", autoRefresh = false) {
+        addView(ui.steps(1, steps))
+        val fromQr = store.kidNumber.isNotBlank()
+        addView(ui.notice(if (fromQr) "QR에서 자녀 폰 번호를 받았습니다. 맞는지 확인하세요 (다르면 고치세요)." else
+            "자녀 폰의 전화번호를 넣어 주세요. 이 번호로 명령 문자를 보내고, 이 번호에서 온 답장만 읽습니다.", Tone.INFO, "📞"))
+        val f = ui.field("자녀 폰 번호", "010-1234-5678", kidguard.core.PhoneNumbers.format(store.kidNumber), InputType.TYPE_CLASS_PHONE)
         addView(f.view)
-        val name = ui.field("자녀 이름 (선택)", "예: 첫째", if (store.kidName == kidguard.core.KidDirectory.DEFAULT_NAME) "" else store.kidName, InputType.TYPE_CLASS_TEXT,
-            "자녀 폰이 여러 대일 때 구분합니다. 비워 두면 자녀 폰 QR에 적힌 이름을 씁니다.")
+        val name = ui.field("자녀 이름", "예: 첫째", if (store.kidName == kidguard.core.KidDirectory.DEFAULT_NAME) "" else store.kidName, InputType.TYPE_CLASS_TEXT,
+            "자녀 폰이 여러 대일 때 구분합니다.")
         addView(name.view)
         addView(ui.button("다음") {
             if (f.value.count { it.isDigit() } < 10) { Dialogs.info(this@MainActivity, "번호를 확인해 주세요", "휴대폰 번호를 10자리 이상 넣어 주세요."); return@button }
@@ -584,50 +677,50 @@ class MainActivity : Activity() {
             }
             if (name.value.isNotBlank()) store.kidName = name.value
             store.kidNumber = f.value
-            nav.push(onboardKey())
+            store.linkStep = "OTP"
+            nav.push(onboardOtp())
         })
+        addView(ui.button("연결 취소", ButtonStyle.TEXT) { cancelLink() })
     }
 
-    internal fun onboardKey(): Screen = Screen("자녀 폰과 연결", autoRefresh = false) {
-        addView(ui.steps(1, steps))
-        if (store.secret != null) {
-            addView(ui.notice("자녀 폰과 연결할 키를 받았습니다.", Tone.SUCCESS, "✅"))
-            addView(ui.button("다음") { nav.push(onboardConfirm()) })
-            addView(ui.button("다른 키로 다시 하기", ButtonStyle.TEXT) { store.secret = null; nav.refresh(force = true) })
-            return@Screen
-        }
-        addView(ui.notice("자녀 폰 KidGuard의 '보호자 휴대폰 연결' 화면(처음 설정 2단계, 또는 보호자 설정 → 보호자 연락처와 연결)에 QR을 띄워 두고, 같은 QR을 아래 두 곳에 등록합니다.", Tone.INFO, "📱"))
-        addView(ui.card {
-            addView(ui.heading("1. Google OTP에 등록 (예비 열쇠)"))
-            addView(ui.body("Google OTP → 오른쪽 아래 + → QR 코드 스캔 → 자녀 폰의 QR을 찍습니다. " +
-                "이 앱의 연결 키를 잃어도 Google OTP의 6자리로 자녀 폰을 다시 열 수 있습니다.").apply { setPadding(0, ui.dp(6), 0, 0) })
-            addView(ui.button("Google OTP 열기", ButtonStyle.SECONDARY) { openGoogleOtp() })
-        })
-        addView(ui.card {
-            addView(ui.heading("2. 이 앱에 등록"))
-            addView(ui.body("같은 QR을 찍습니다.").apply { setPadding(0, ui.dp(6), 0, 0) })
-            addView(ui.button("📷  QR 찍기") { scanQr() })
-        })
-        addView(ui.card {
-            addView(ui.heading("QR이 안 될 때: 키 직접 입력"))
-            val key = ui.field("자녀 폰 QR 아래의 키", "ABCD EFGH …", "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS, "띄어쓰기는 상관없습니다.")
-            addView(key.view)
-            addView(ui.button("키 저장", ButtonStyle.SECONDARY) {
-                val k = Base32.decode(key.value)
-                if (k == null || k.size < 10) Dialogs.info(this@MainActivity, "키를 확인해 주세요", "자녀 폰에 보이는 영문·숫자 키를 그대로 넣어 주세요.")
-                else { store.secret = k; store.link = ParentLink.State(); nav.push(onboardConfirm()) }
-            })
-        })
-    }
-
-    internal fun onboardConfirm(): Screen = Screen("자녀 폰과 연결", autoRefresh = false) {
+    /** 3. 같은 QR을 Google OTP 에 (예비 열쇠). 건너뛰면 확인 창, 그리고 첫 화면에 안내가 남는다. */
+    internal fun onboardOtp(): Screen = Screen("자녀 폰과 연결", autoRefresh = false) {
         addView(ui.steps(2, steps))
+        addView(ui.notice("같은 연결 키를 Google OTP에도 넣어 두면, 이 휴대폰을 잃어도 Google OTP의 6자리로 자녀 폰을 다시 열 수 있습니다 (Google 계정에 백업).", Tone.INFO, "🔑"))
+        addView(ui.button("Google OTP에 등록 (권장)") { addToGoogleOtp() })
+        addView(ui.caption("Google OTP의 계정 추가 화면이 열리면 '계정 추가'를 누르고 이 앱으로 돌아오세요. 안 열리면 Google OTP에서 + → QR 코드 스캔으로 자녀 폰의 QR을 찍습니다.").apply { setPadding(ui.dp(4), ui.dp(6), 0, ui.dp(6)) })
+        addView(ui.button("등록했어요 · 다음", ButtonStyle.SECONDARY) { store.otpBackup = true; store.linkStep = "CODE"; nav.push(onboardConfirm()) })
+        addView(ui.button("나중에", ButtonStyle.TEXT) {
+            Dialogs.confirm(this@MainActivity, "나중에 할까요?", "Google OTP에 등록하지 않으면 이 휴대폰을 잃었을 때 비상 코드 없이는 자녀 폰을 다시 열 수 없습니다. 등록할 때까지 첫 화면에 안내가 남습니다.", "나중에") {
+                store.otpBackup = false; store.linkStep = "CODE"; nav.push(onboardConfirm())
+            }
+        })
+    }
+
+    /** 찍은 연결 QR 주소를 Google OTP(Google Authenticator)로 바로 넘긴다. 못 받으면 설치·직접 찍기 안내. */
+    internal fun addToGoogleOtp() {
+        val uri = (store.linkUri ?: linkSecret?.let { Totp.uri(it, store.kidName) })?.let { kidguard.core.OtpLink.forAuthenticator(it) }
+        val intent = uri?.let { Intent(Intent.ACTION_VIEW, Uri.parse(it)).setPackage(GOOGLE_OTP) }
+        if (intent != null && intent.resolveActivity(packageManager) != null) {
+            authedAt = System.currentTimeMillis()
+            runCatching { startActivity(intent) }.onFailure { openGoogleOtp() }
+        } else openGoogleOtp()
+    }
+
+    /** 4. 6자리 확인 → 연결 시험. 연결 다시 하기의 새 키는 여기서 바뀐다. */
+    internal fun onboardConfirm(): Screen = Screen("자녀 폰과 연결", autoRefresh = false) {
+        addView(ui.steps(3, steps))
         addView(ui.notice("자녀 폰의 '보호자 앱에 보이는 6자리 코드' 칸에 아래 숫자를 넣고 '연결 확인'을 누르세요.", Tone.INFO, "🔢"))
+        codeUsesLinkKey = true
         addCodeCard(this)
-        addView(ui.notice("Google OTP의 \"KidGuard\" 6자리가 위 숫자와 같은지 확인하세요 (30초마다 함께 바뀜). 다르면 두 앱이 다른 QR을 찍은 것이니 다시 찍으세요. 아직 등록하지 않았다면 지금 하세요.", Tone.NEUTRAL, "🔑"))
-        addView(ui.button("Google OTP 열기", ButtonStyle.SECONDARY) { openGoogleOtp() })
-        addView(ui.caption("자녀 폰에서 '연결 확인'을 누른 뒤 아래 버튼을 누르면, 문자가 실제로 오가는지 시험합니다.").apply { setPadding(ui.dp(4), ui.dp(12), 0, 0) })
-        addView(ui.button("연결 시험하기") { nav.setRoot(homeScreen()); startConnectionTest() })
+        addView(ui.notice("Google OTP의 \"KidGuard\" 6자리가 위 숫자와 같은지 확인하세요 (30초마다 함께 바뀜). 다르면 두 앱이 다른 QR을 찍은 것입니다. KidGuard 항목이 여러 개면 가장 새 것을 보고, 옛 것은 지우세요.", Tone.NEUTRAL, "🔑"))
+        addView(ui.caption("자녀 폰에서 '연결 확인'을 누른 뒤 아래 버튼을 누르면, 명령과 답장이 실제로 오가는지 시험합니다.").apply { setPadding(ui.dp(4), ui.dp(12), 0, 0) })
+        addView(ui.button("연결 시험하기") {
+            store.pendingSecret?.let { store.secret = it; store.link = ParentLink.State(); store.pendingSecret = null } // 자녀 폰이 새 키로 바뀌었으므로
+            store.linkStep = "TEST"
+            nav.setRoot(homeScreen()); startConnectionTest()
+        })
+        addView(ui.button("연결 취소", ButtonStyle.TEXT) { cancelLink() })
     }
 
     /** 카메라로 QR을 찍어 otpauth:// 주소로 열렸을 때. */
@@ -653,30 +746,23 @@ class MainActivity : Activity() {
     }
 
     /** QR 내용(otpauth://…)에서 연결 키를 꺼내 저장하고 다음 단계로. */
-    private fun saveScannedKey(text: String, ask: Boolean) {
+    internal fun saveScannedKey(text: String, ask: Boolean) {
         // 연결 화면에서 비상 코드 QR을 찍은 경우
         if (kidguard.core.MasterTransfer.isQr(text)) {
             val codes = store.secret?.let { kidguard.core.MasterTransfer.openQr(it, text) }
                 ?: return Dialogs.info(this, "비상 코드 QR입니다", "먼저 '보호자 휴대폰 연결' 화면의 QR로 연결한 뒤, 비상 마스터키 화면에서 찍어 주세요.")
             store.receivedCodes = codes; nav.push(receivedCodesScreen()); return
         }
-        val uri = runCatching { Uri.parse(text) }.getOrNull()
-        val secret = uri?.takeIf { it.scheme == "otpauth" }?.getQueryParameter("secret")?.let { Base32.decode(it) }?.takeIf { it.size >= 10 }
+        val parsed = kidguard.core.OtpLink.parse(text)
             ?: return Dialogs.info(this, "KidGuard QR이 아닙니다", "자녀 폰 KidGuard의 '보호자 휴대폰 연결' 화면에 나온 QR을 찍어 주세요.")
-        Kids.all(this).firstOrNull { it.kidId != store.kidId && it.secret?.contentEquals(secret) == true }?.let {
+        Kids.all(this).firstOrNull { it.kidId != store.kidId && it.secret?.contentEquals(parsed.secret) == true }?.let {
             return Dialogs.info(this, "이미 등록된 자녀 폰입니다", "이 QR은 '${it.kidName}'의 연결 키입니다. 새 자녀 폰을 추가하려면 그 자녀 폰의 QR을 찍어 주세요.")
         }
-        val save = {
-            kidguard.core.KidDirectory.nameFromOtpUri(text)?.let { if (store.kidName == kidguard.core.KidDirectory.DEFAULT_NAME) store.kidName = it }
-            store.secret = secret
-            store.link = ParentLink.State()
-            nav.setRoot(homeScreen())
-            if (store.kidNumber.isBlank()) nav.push(onboardNumber()) else nav.push(onboardConfirm())
-            Dialogs.toast(this, "연결 키를 저장했습니다")
-        }
-        if (ask || store.secret != null) Dialogs.confirm(this, "자녀 폰과 연결",
-            "자녀 폰의 연결 키를 저장할까요?" + if (store.secret != null) "\n지금 연결된 키는 바뀝니다." else "", "저장") { save() }
-        else save()
+        // 연결 화면 밖(카메라로 찍어 열림)에서 왔으면 연결 다시 하기로 본다
+        if (store.linkStep == null) { store.linkIsNew = store.secret == null; store.linkStep = "QR" }
+        val go = { nav.setRoot(homeScreen()); acceptKey(parsed.secret, text, parsed.number); Dialogs.toast(this, "연결 키를 받았습니다") }
+        if (ask) Dialogs.confirm(this, "자녀 폰과 연결", "자녀 폰의 연결 키를 받을까요?" + if (store.secret != null && !store.linkIsNew) "\n지금 연결은 연결 시험 전까지 그대로 동작합니다." else "", "받기") { go() }
+        else go()
     }
 
     // ================= 연결 시험 =================
@@ -704,7 +790,7 @@ class MainActivity : Activity() {
             replies.any { it.text.contains("여러 번 틀려") } -> {
                 addView(ui.hero("잠시 후 다시 시험하세요", "코드를 여러 번 틀려 자녀 폰이 30분 동안 코드를 받지 않습니다", Tone.WARNING, "⏳"))
                 addView(ui.notice("연결 키가 다를 수 있습니다. 30분 뒤 다시 시험하고, 그래도 안 되면 다시 연결하세요.", Tone.NEUTRAL, "ℹ️"))
-                addView(ui.button("연결 다시 하기", ButtonStyle.SECONDARY) { nav.push(onboardKey()) })
+                addView(ui.button("연결 다시 하기", ButtonStyle.SECONDARY) { startRelink() })
             }
             mismatches >= 2 || (mismatches == 1 && elapsed > 90) -> {
                 addView(ui.hero("연결 키가 맞지 않습니다", "자녀 폰은 문자를 받았지만 코드가 다릅니다", Tone.DANGER, "🔑"))
@@ -713,7 +799,7 @@ class MainActivity : Activity() {
                     addView(ui.body("1. 자녀 폰: 보호자 설정 → 보호자 연락처와 연결 → '보호자 휴대폰 추가'(QR 보기). 처음 설정 중이라면 2단계의 QR\n" +
                         "2. 이 앱: 연결 다시 하기 → QR 찍기\n3. 다시 시험").apply { setPadding(0, ui.dp(6), 0, 0) })
                 })
-                addView(ui.button("연결 다시 하기") { nav.push(onboardKey()) })
+                addView(ui.button("연결 다시 하기") { startRelink() })
             }
             elapsed >= 150 -> {
                 addView(ui.hero("자녀 폰이 답하지 않습니다", "2분 넘게 답장이 없습니다", Tone.WARNING, "📭"))
@@ -1062,6 +1148,7 @@ class MainActivity : Activity() {
     private fun tickOnce() { handler.removeCallbacksAndMessages(null); tick() }
 
     internal fun codeScreen(): Screen = Screen("자녀 폰 화면용 코드", autoRefresh = false) {
+        codeUsesLinkKey = false
         addView(ui.notice("자녀 폰에서 '보호자 설정'을 열 때 이 숫자를 넣습니다. 30초마다 바뀌고, 한 번 쓴 숫자는 다시 쓸 수 없습니다.", Tone.NEUTRAL, "ℹ️"))
         addCodeCard(this)
         addView(ui.caption("자녀가 보는 앞에서 넣어도 괜찮습니다. 곧 쓸 수 없는 숫자가 됩니다.").apply { gravity = Gravity.CENTER; setPadding(0, ui.dp(12), 0, 0) })
@@ -1121,9 +1208,7 @@ class MainActivity : Activity() {
             ui.row("이 폰 번호가 바뀌었어요", "자녀 폰에 새 보호자 번호 알리기", null, "🔄") { nav.push(parentNumberScreen()) },
             ui.row("Google OTP 열기", "예비 열쇠 확인 · 자녀 폰 QR 등록", null, "🔑") { openGoogleOtp() },
             ui.row("연결 다시 하기", "자녀 폰의 새 QR로 다시 연결 (앱 재설치, 새 키)", null, "🔁") {
-                Dialogs.confirm(this@MainActivity, "연결 다시 하기", "지금 연결을 지우고 자녀 폰의 QR로 다시 연결합니다.", "다시 연결") {
-                    store.secret = null; store.link = ParentLink.State(); nav.push(onboardKey())
-                }
+                Dialogs.confirm(this@MainActivity, "연결 다시 하기", "자녀 폰의 새 QR로 다시 연결합니다. 연결 시험 전까지는 지금 연결이 그대로 동작하고, 중간에 취소할 수 있습니다.", "다시 연결") { startRelink() }
             },
         )))
         addView(ui.sectionLabel("자녀 폰"))

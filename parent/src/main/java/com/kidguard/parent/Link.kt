@@ -42,6 +42,30 @@ class ParentStore private constructor(
         set(v) = prefs.edit().putString("released_how", v?.how).putString("released_when", v?.whenText).putLong("released_at", if (v == null) 0 else System.currentTimeMillis()).apply()
     val releasedAt: Long get() = prefs.getLong("released_at", 0)
 
+    /**
+     * 연결 중인 단계 ("QR", "NUMBER", "OTP", "CODE", "TEST"). null 이면 연결됨(또는 예전 버전).
+     * 앱을 닫았다 열어도 이어서 하거나 취소할 수 있다. 첫 연결 시험 성공(자녀 폰의 첫 답장)으로 null 이 된다.
+     */
+    var linkStep: String?
+        get() = prefs.getString("link_step", null)
+        set(v) = prefs.edit().putString("link_step", v).apply()
+    /** 새 자녀를 연결하는 중인지 (아니면 기존 자녀의 연결 다시 하기). */
+    var linkIsNew: Boolean
+        get() = prefs.getBoolean("link_is_new", true)
+        set(v) = prefs.edit().putBoolean("link_is_new", v).apply()
+    /** 연결 다시 하기 중 새 키: 연결 시험 전까지 기존 키([secret])로 계속 동작한다. */
+    var pendingSecret: ByteArray?
+        get() = prefs.getString("pending_secret", null)?.let { Base32.decode(it) }?.takeIf { it.isNotEmpty() }
+        set(v) = prefs.edit().putString("pending_secret", v?.let { Base32.encode(it) }).apply()
+    /** 찍은 연결 QR (Google OTP 에 넘길 때 쓴다). */
+    var linkUri: String?
+        get() = prefs.getString("link_uri", null)
+        set(v) = prefs.edit().putString("link_uri", v).apply()
+    /** Google OTP(예비 열쇠)에 등록했는지. "나중에"를 고르면 false 로 두고 첫 화면에 안내. */
+    var otpBackup: Boolean
+        get() = prefs.getBoolean("otp_backup", true)
+        set(v) = prefs.edit().putBoolean("otp_backup", v).apply()
+
     /** 자녀 이름 (첫 화면 표시용). */
     var kidName: String
         get() = prefs.getString("kid_name", null)?.takeIf { it.isNotBlank() } ?: kidguard.core.KidDirectory.DEFAULT_NAME
@@ -335,6 +359,7 @@ object Link {
         ReplyParser.protectionUntil(text, now)?.let { store.protectionUntil = it } // 잠시 끄기·다시 켜기 결과를 바로 표시
         remember(store, text, now)
         store.awaiting = null
+        if (store.linkStep == "TEST" || store.linkStep == "CODE") store.linkStep = null // 자녀 폰의 첫 답장 = 연결됨
 
         store.secret?.let { secret ->
             val effect = ParentLink.onReply(secret, now, store.link, text)
