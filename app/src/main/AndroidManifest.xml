@@ -32,6 +32,8 @@
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
+    <!-- 가벼운 모드: 잠금 시간·지금 잠그기에 덮개 화면을 백그라운드에서 띄우기 (설정 → 다른 앱 위에 표시) -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <application
         android:allowBackup="false"
@@ -80,7 +82,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Device Owner 등록 대상 -->
+        <!-- Device Owner 등록 대상. 가벼운 모드에서는 기기 관리자로 켠다 (화면 끄기, 바로 삭제 막기) -->
         <receiver
             android:name=".KidGuardAdminReceiver"
             android:exported="true"
@@ -144,6 +146,25 @@
                 <action android:name="android.telephony.action.CARRIER_CONFIG_CHANGED" />
             </intent-filter>
         </receiver>
+
+        <!-- 가벼운 모드의 우회 감지 주기 점검 (Watchdog) -->
+        <receiver
+            android:name=".Watchdog$Receiver"
+            android:exported="false" />
+
+        <!-- 가벼운 모드의 앱 제한·잠금 유지. 설정 → 접근성에서 보호자가 켠다 (선택) -->
+        <service
+            android:name=".KidGuardAccessibilityService"
+            android:exported="true"
+            android:label="KidGuard 앱 시간 제한"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service" />
+        </service>
 
         <receiver
             android:name=".StatusReport$DailyReceiver"

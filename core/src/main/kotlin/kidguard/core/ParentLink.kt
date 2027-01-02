@@ -87,7 +87,14 @@ data class KidStatus(
     val version: String? = null,
     /** 자녀 폰이 읽은 자기 번호 (번호가 바뀌었는지 보호자 앱이 확인). */
     val phone: String? = null,
+    /** 보호 모드 ("모드=가벼운"). 예전 버전과 강한 모드는 보내지 않으므로 null 이면 강한 모드로 본다. */
+    val mode: ProtectionMode? = null,
+    /** 가벼운 모드에서 빠진 권한 ("빠짐=VPN,접근성"). 강한 모드는 null. */
+    val missing: List<LightPermissions.Key>? = null,
 ) {
+    /** 가벼운 모드인지 (보호자 앱: 관리 권한 없음을 "보호 꺼짐"으로 보지 않는다). */
+    val isLight: Boolean get() = mode == ProtectionMode.LIGHT
+
     companion object {
         fun parse(text: String): KidStatus? {
             if (!text.contains("폰시각")) return null
@@ -104,6 +111,8 @@ data class KidStatus(
                 p.startsWith("일시해제") -> s.copy(suspended = p.removePrefix("일시해제").trim())
                 p.startsWith("버전 ") -> s.copy(version = p.removePrefix("버전 ").trim())
                 p.startsWith("번호 ") -> s.copy(phone = p.removePrefix("번호 ").trim())
+                p.startsWith("모드=") -> s.copy(mode = ProtectionMode.fromWord(p.removePrefix("모드=")))
+                p.startsWith("빠짐=") -> s.copy(missing = LightPermissions.parseMissing(p))
                 else -> s
             }
             return s

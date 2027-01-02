@@ -120,6 +120,27 @@ class ParentStore private constructor(
         set(v) = prefs.edit().putLong("status_at", v).apply()
     val lastStatus: KidStatus? get() = KidStatus.parse(lastStatusText)
 
+    /** 가벼운 모드 자녀 폰의 마지막 우회 감지 알림 ("[KidGuard] ALERT: 빠짐=… | …")과 받은 시각. */
+    var lastAlertText: String
+        get() = prefs.getString("alert_text", "")!!
+        set(v) = prefs.edit().putString("alert_text", v).putLong("alert_at", System.currentTimeMillis()).apply()
+    val lastAlertAt: Long get() = prefs.getLong("alert_at", 0)
+
+    /**
+     * 지금 빠진 권한 (가벼운 모드): 상태 문자와 우회 감지 알림 중 새로운 쪽. 강한 모드·모르면 빈 목록.
+     * 알림이 상태보다 새로우면 알림의 "빠짐=" 을 쓴다 (알림만 오고 상태 확인 전이어도 바로 보이게).
+     */
+    val bypass: List<kidguard.core.LightPermissions.Key>
+        get() {
+            val fromAlert = lastAlertText.takeIf { lastAlertAt > lastStatusAt }?.let { kidguard.core.LightPermissions.parseMissing(it) }
+            return fromAlert ?: lastStatus?.missing.orEmpty()
+        }
+
+    /** 마지막으로 안 보호 모드 (상태 문자). 가벼운 모드 알림이 왔으면 가벼운 모드. */
+    val mode: kidguard.core.ProtectionMode?
+        get() = lastStatus?.mode ?: if (lastAlertAt > 0) kidguard.core.ProtectionMode.LIGHT
+            else if (lastStatus?.deviceOwner == true) kidguard.core.ProtectionMode.STRONG else null
+
     /** 자녀 폰 앱 버전: 업데이트 완료 알림이 상태 문자보다 새로우면 그 버전. */
     var kidVersionFromUpdate: String?
         get() = prefs.getString("kid_version_update", null)?.takeIf { prefs.getLong("kid_version_update_at", 0) > lastStatusAt }
@@ -356,6 +377,12 @@ object Link {
         store.lastReplyAt = now
         store.addLog(ParentStore.Entry(now, false, text, net))
         if (text.contains("폰시각")) { store.lastStatusText = text; store.lastStatusAt = now }
+        // 가벼운 모드의 우회 감지 (VPN 끊김, 권한 꺼짐, 기기 관리자 해제): 저장하고 알림을 띄운다
+        if (ReplyParser.parse(text).verb == "ALERT") {
+            store.lastAlertText = text
+            notice = "⚠️ ${store.kidName}: " + ReplyParser.describeReply(text).removePrefix("⚠️ ").take(80)
+            Alerts.show(context, store.kidName, ReplyParser.describeReply(text).removePrefix("⚠️ "))
+        }
         // 완전 해제 알림(어느 방법이든 같은 형식)이면 그 자녀를 "완전 해제됨"으로. 다시 등록한 상태 문자가 오면 되돌린다
         kidguard.core.ReleaseNotice.parse(text)?.let { store.released = it }
         if (KidStatus.parse(text)?.deviceOwner == true && store.released != null) store.released = null

@@ -45,7 +45,8 @@ import java.util.Locale
  */
 class MainActivity : Activity() {
     lateinit var store: Store
-    lateinit var policy: PolicyManager
+    /** 지금 모드의 정책 (가벼운 모드를 고르면 바뀌므로 매번 새로 본다). */
+    val policy: Protection get() = Protection.of(this)
     lateinit var ui: Ui
     lateinit var nav: Navigator
 
@@ -60,7 +61,6 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = Store.get(this)
-        policy = PolicyManager(this)
         ui = Ui(this)
         nav = Navigator(this, ui)
         nav.onNavigate = { if (guardianOpen) bumpGuardianTimer() }
@@ -95,6 +95,8 @@ class MainActivity : Activity() {
 
     /** 처음 설정을 멈춘 단계부터 이어서. 2단계는 같은 QR(키를 새로 만들지 않음), 3단계는 비상 코드를 새로 만든다. */
     internal fun resumeSetup() {
+        // 관리 권한이 없으면 먼저 모드를 고른다: 가벼운 모드(Family Link와 함께) 또는 관리 권한 등록
+        if (!policy.isActive) { nav.push(modeChoiceScreen()); return }
         when (store.setupStep) {
             1 -> nav.push(setupLink(first = true))
             2 -> { if (shownCodes.isEmpty()) { val (codes, book) = MasterCodes.generate(); store.saveNewMaster(book); shownCodes = codes }; nav.push(setupMaster()) }
@@ -120,6 +122,7 @@ class MainActivity : Activity() {
         // 문자 명령(보호 다시 켜기, 인터넷 열기 등)이나 알람으로 상태가 바뀌면 열려 있는 화면에 바로 반영한다
         store.listen(storeListener)
         Remote.start(this)
+        Watchdog.check(this) // 가벼운 모드: 설정에서 권한을 바꾸고 돌아왔을 수 있다
         handler.postDelayed(periodicRefresh, REFRESH_MS)
     }
 
@@ -143,8 +146,12 @@ class MainActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode == REQ_VPN && resultCode == RESULT_OK) InternetGate.apply(this)
-        nav.refresh()
+        if (requestCode == REQ_VPN && startAfterVpn) { startAfterVpn = false; startProtection() }
+        nav.refresh(force = true)
     }
+
+    /** 가벼운 모드 '보호 시작': VPN 허용 창에서 돌아오면 이어서 시작한다. */
+    private var startAfterVpn = false
 
     /** 다른 화면(설정 앱 등)을 열되 보호자 설정은 열어 둔다. */
     fun openExternal(intent: Intent, request: Int? = null) {
@@ -178,6 +185,7 @@ class MainActivity : Activity() {
         })
         addView(ui.sectionLabel("지금 상태"))
         addView(ui.card {
+            policy.mode?.let { addView(ui.fact("모드", "${it.label} (${it.detail})")) }
             addView(ui.fact("인터넷", internetText()))
             addView(ui.fact("사용 시간", store.lastDecisionText.ifEmpty { "제한 없음" }))
             addView(ui.fact("규칙", "${RuleBook.rules(store.rulesText).size}개"))
@@ -218,12 +226,17 @@ class MainActivity : Activity() {
 
     /** 관리 권한·문자 권한이 없으면 첫 화면 위쪽에 안내 카드. */
     private fun addSetupWarnings(target: LinearLayout) {
-        if (!policy.isDeviceOwner) target.addView(ui.card {
+        if (!policy.isActive) target.addView(ui.card {
             background = ui.rounded(Tone.DANGER.bg, 16)
             addView(ui.text("🛠️  관리 권한이 없습니다", 17f, Tone.DANGER.fg, bold = true))
-            addView(ui.body("한 번 등록해야 보호 기능을 쓸 수 있습니다. 공장 초기화 후 QR로 등록(권장)하거나, PC(adb)로 등록합니다.").apply { setPadding(0, ui.dp(6), 0, 0) })
-            addView(ui.button("관리 권한 등록 방법") { nav.push(ownerGuideScreen()) })
+            addView(ui.body("한 번 등록해야 보호 기능을 쓸 수 있습니다. 공장 초기화 후 QR로 등록(권장)하거나, PC(adb)로 등록합니다. " +
+                "Family Link로 감독되는 계정을 쓰는 폰은 관리 권한을 둘 수 없으니 '가벼운 모드'로 설정하세요.").apply { setPadding(0, ui.dp(6), 0, 0) })
+            addView(ui.buttons(
+                ui.button("관리 권한 등록 방법") { nav.push(ownerGuideScreen()) },
+                ui.button("가벼운 모드", ButtonStyle.SECONDARY) { nav.push(modeChoiceScreen()) },
+            ))
         })
+        if (Protection.isLight(this@MainActivity)) addLightWarning(target)
         if (store.isConfigured && !SimWatch.hasSim(this@MainActivity)) target.addView(ui.notice("유심이 없습니다. 보호자 문자 명령을 받을 수 없고, 인터넷이 있을 때만 제어됩니다.", Tone.DANGER, "📵"))
         if (store.isConfigured && policy.isDeviceOwner && !UsageReader.hasAccess(this@MainActivity)) target.addView(ui.card {
             background = ui.rounded(Tone.DANGER.bg, 16)
@@ -258,12 +271,15 @@ class MainActivity : Activity() {
         val now = System.currentTimeMillis()
         return when {
             !store.isConfigured -> State("처음 설정이 필요합니다", "보호자가 직접 설정해 주세요", Tone.INFO, "👋", "설정 전")
-            !policy.isDeviceOwner -> State("보호 꺼짐", "아래 안내대로 설정을 마쳐 주세요", Tone.NEUTRAL, "⚪", "꺼짐")
+            !policy.isActive -> State("보호 꺼짐", "아래 안내대로 설정을 마쳐 주세요", Tone.NEUTRAL, "⚪", "꺼짐")
             store.setupStep in 0..3 -> State("보호 시작 전", "처음 설정의 '보호 시작'까지 마쳐 주세요", Tone.DANGER, "⛔", "보호 시작 전")
             store.isSuspended(now) -> State("보호 일시 해제 중", if (store.suspendUntil == Store.SUSPEND_FOREVER) "보호자가 다시 켤 때까지" else "${suspendText()} · 그때 자동으로 켜집니다", Tone.WARNING, "⏸️", "일시 해제")
             store.deviceLocked -> State("지금은 사용 제한 시간", store.lastDecisionText, Tone.WARNING, "🔒", "보호 중")
             store.isOpen(now) -> State("보호 중 · 인터넷 전체 허용", "${minutesLeft(store.openUntil)}분 남음", Tone.INFO, "🌐", "보호 중")
-            FilterVpnService.running == null -> State("사이트 필터가 꺼져 있습니다", "보호자 설정 → 보호 상태에서 다시 적용해 주세요", Tone.WARNING, "⚠️", "필터 꺼짐")
+            FilterVpnService.running == null -> State("사이트 필터가 꺼져 있습니다",
+                if (Protection.isLight(this)) "아래 '권한 받기'에서 VPN 연결을 다시 허용해 주세요 (보호자에게 알렸습니다)" else "보호자 설정 → 보호 상태에서 다시 적용해 주세요", Tone.WARNING, "⚠️", "필터 꺼짐")
+            Protection.isLight(this) && kidguard.core.LightPermissions.missing(LightState.granted(this)).any { it.required } ->
+                State("보호 중 · 권한이 빠졌습니다", "일부 기능이 동작하지 않습니다. 아래 '권한 받기'를 봐 주세요", Tone.WARNING, "⚠️", "권한 빠짐")
             else -> State("보호 중", "허용된 사이트만 열립니다", Tone.SUCCESS, "🛡️", "보호 중")
         }
     }
@@ -309,7 +325,7 @@ class MainActivity : Activity() {
 
     // ================= 처음 설정 (4단계) =================
 
-    private val steps = listOf("보호자 연락처", "보호자 휴대폰 연결", "비상 마스터키", "보호 시작")
+    private val steps get() = listOf("보호자 연락처", "보호자 휴대폰 연결", "비상 마스터키", if (Protection.isLight(this)) "권한 받기·보호 시작" else "보호 시작")
 
     internal fun setupContacts(): Screen = Screen("처음 설정", autoRefresh = false) {
         addView(ui.steps(0, steps))
@@ -415,7 +431,7 @@ class MainActivity : Activity() {
     internal fun setupMaster(): Screen = Screen("처음 설정", autoRefresh = false) {
         addView(ui.steps(2, steps))
         store.setupStep = 2
-        addView(ui.button("연결만 다시 하기 (2단계로, 관리 권한은 그대로)", ButtonStyle.TEXT) { relinkDuringSetup() })
+        addView(ui.button(if (Protection.isLight(this@MainActivity)) "연결만 다시 하기 (2단계로)" else "연결만 다시 하기 (2단계로, 관리 권한은 그대로)", ButtonStyle.TEXT) { relinkDuringSetup() })
         addView(ui.notice("보호자 휴대폰과 연결되었습니다. 이제 보호자 앱에서 '연결 시험'을 해 보세요 (인터넷이 없으면 문자로 확인합니다).", Tone.SUCCESS, "📡"))
         addView(ui.notice("보호자 휴대폰을 잃어버리거나 쓸 수 없을 때 쓰는 1회용 비상 코드입니다. 지금만 보입니다. 종이에 적거나, 보호자 앱으로 받아 보호자의 메일·메모에 보관하세요.", Tone.WARNING, "🗝️"))
         addCodes(this)
@@ -455,10 +471,14 @@ class MainActivity : Activity() {
     internal fun setupStart(): Screen = Screen("처음 설정") {
         addView(ui.steps(3, steps))
         store.setupStep = maxOf(store.setupStep, 3)
-        addView(ui.button("연결만 다시 하기 (2단계로, 관리 권한은 그대로)", ButtonStyle.TEXT) { relinkDuringSetup() })
+        addView(ui.button(if (Protection.isLight(this@MainActivity)) "연결만 다시 하기 (2단계로)" else "연결만 다시 하기 (2단계로, 관리 권한은 그대로)", ButtonStyle.TEXT) { relinkDuringSetup() })
         val link = store.linkCheck
         addView(linkCheckCard(link))
         addView(ui.notice("아래 항목을 확인한 뒤 '보호 시작'을 누르세요. 결과가 팝업으로 나옵니다.", Tone.INFO, "✅"))
+        if (Protection.isLight(this@MainActivity)) {
+            addView(ui.notice("가벼운 모드입니다 (관리 권한 없이, Family Link와 함께). 권한을 하나씩 켜 주세요. 빨간 것은 꼭 필요하고, 켜지 않으면 적힌 기능을 쓸 수 없습니다.", Tone.NEUTRAL, "🍃"))
+            addLightPermissionRows(this)
+        } else {
         val usage = UsageReader.hasAccess(this@MainActivity)
         val owner = policy.isDeviceOwner
         val sms = !PermissionHelp.smsMissing(this@MainActivity)
@@ -475,6 +495,7 @@ class MainActivity : Activity() {
             },
             batteryRow(),
         )))
+        }
         addView(ui.button("보호 시작") {
             when {
                 !link.verified -> Dialogs.confirm(this@MainActivity, "보호자 폰 제어를 먼저 확인하세요",
@@ -490,6 +511,8 @@ class MainActivity : Activity() {
     }
 
     private fun startProtection() {
+        // 가벼운 모드: VPN 연결 허용이 없으면 먼저 묻는다 (돌아오면 이어서 시작)
+        if (Protection.isLight(this)) VpnService.prepare(this)?.let { startAfterVpn = true; openExternal(it, REQ_VPN); return }
         run {
             val log = policy.applyBaseline()
             Dialogs.result(this@MainActivity, "보호 시작", log)
@@ -533,8 +556,14 @@ class MainActivity : Activity() {
     internal fun guardianMenu(): Screen = Screen("보호자 설정", "10분 동안 열려 있습니다") {
         val s = state()
         addView(ui.sectionLabel("보호"))
-        addView(ui.listCard(listOf(
+        val light = Protection.isLight(this@MainActivity)
+        val missing = if (light) kidguard.core.LightPermissions.missing(LightState.granted(this@MainActivity)) else emptyList()
+        addView(ui.listCard(listOfNotNull(
             ui.row("보호 상태", "보호 켜기, 잠시 끄기, 다시 켜기", s.short, "🛡️", s.tone) { guarded { protectionScreen() } },
+            ui.row("모드", if (light) "가벼운 모드 · Family Link와 나눠 쓰기, 강한 모드로 바꾸기" else "강한 모드 · 두 모드의 차이",
+                policy.mode?.label, "🧭", Tone.INFO) { guarded { modeScreen() } },
+            if (light) ui.row("권한 받기", "가벼운 모드에 필요한 권한", if (missing.isEmpty()) "모두 켜짐" else "${missing.size}개 빠짐", "🔑",
+                if (missing.any { it.required }) Tone.DANGER else Tone.SUCCESS, if (missing.any { it.required }) Tone.DANGER.fg else Tone.SUCCESS.fg) { guarded { lightPermissionsScreen() } } else null,
         )))
         addView(ui.sectionLabel("사용 관리"))
         addView(ui.listCard(listOf(
@@ -566,7 +595,11 @@ class MainActivity : Activity() {
         val s = state()
         addView(ui.hero(s.title, s.subtitle, s.tone, s.emoji))
         addView(ui.card {
-            addView(ui.fact("관리 권한", if (policy.isDeviceOwner) "있음" else "없음", if (policy.isDeviceOwner) Palette.TEXT else Tone.DANGER.fg))
+            if (Protection.isLight(this@MainActivity)) {
+                addView(ui.fact("모드", "가벼운 모드 (Family Link와 함께)"))
+                val admin = LightState.has(this@MainActivity, kidguard.core.LightPermissions.Key.DEVICE_ADMIN)
+                addView(ui.fact("기기 관리자", if (admin) "켜짐" else "꺼짐", if (admin) Palette.TEXT else Tone.DANGER.fg))
+            } else addView(ui.fact("관리 권한", if (policy.isDeviceOwner) "있음" else "없음", if (policy.isDeviceOwner) Palette.TEXT else Tone.DANGER.fg))
             addView(ui.fact("사이트 필터", if (FilterVpnService.running != null) "동작 중" else "꺼짐"))
             addView(ui.fact("인터넷", internetText()))
             addView(ui.fact("사용 시간", store.lastDecisionText.ifEmpty { "제한 없음" }))
@@ -583,6 +616,15 @@ class MainActivity : Activity() {
                 }
             })
         }
+        if (Protection.isLight(this@MainActivity)) {
+            addView(ui.notice("잠시 끄면 사이트 필터와 사용 시간 규칙이 꺼집니다. 기기 관리자, 보호자 문자 명령, 우회 감지는 그대로입니다.", Tone.NEUTRAL, "ℹ️"))
+            addView(ui.sectionLabel("완전 해제"))
+            addView(ui.button("완전 해제 (필터·규칙 끄고 기기 관리자 해제)", ButtonStyle.DANGER) {
+                Dialogs.confirm(this@MainActivity, "완전 해제", "사이트 필터와 규칙을 끄고 기기 관리자를 해제합니다. 그다음 설정 → 애플리케이션에서 KidGuard를 지울 수 있습니다. 보호자에게 알림이 갑니다.", "완전 해제") {
+                    Releaser.start(this@MainActivity, "자녀 폰 보호자 설정에서") { log -> Dialogs.result(this@MainActivity, "완전 해제", log + "보호자에게 알렸습니다"); nav.home() }
+                }
+            })
+        } else
         addView(ui.notice("잠시 끄면 사이트 필터, 사용 시간 규칙, 설정 제한이 꺼집니다. 관리 권한과 앱 삭제·초기화 차단, 보호자 문자 명령은 그대로 유지됩니다.", Tone.NEUTRAL, "ℹ️"))
     }
 
@@ -723,6 +765,11 @@ class MainActivity : Activity() {
             }
         })
 
+        if (Protection.isLight(this@MainActivity)) {
+            addView(ui.sectionLabel("삼성페이 준비"))
+            addView(ui.notice("가벼운 모드에서는 필요 없습니다 (계정을 막지 않으므로 삼성 계정은 그냥 로그인하면 됩니다). 삼성 월렛이 연결되지 않으면 위 '앱 고르기'에서 삼성 월렛을 필터에서 빼세요.", Tone.NEUTRAL, "ℹ️"))
+            return@Screen
+        }
         addView(ui.sectionLabel("삼성페이 준비 (처음 한 번)"))
         val accountsOpen = store.accountsUntil > System.currentTimeMillis()
         addView(ui.listCard(listOf(
@@ -844,6 +891,7 @@ class MainActivity : Activity() {
                 "② 공장 초기화 후 계정 없이 시작해 QR로 등록\n" +
                 "등록한 뒤 Google 계정은 '계정 추가 허용'(보호자 앱 ACCOUNTS 10, 또는 금융·결제 앱 → 삼성 계정 로그인 허용) 동안 다시 로그인하면 됩니다.").apply { setPadding(0, ui.dp(6), 0, 0) })
         })
+        if (Protection.isLight(this@MainActivity)) addView(strongModeCard())
         addView(ui.sectionLabel("QR로 등록 (권장, PC 없음)"))
         addView(ui.card {
             addView(ui.heading("보호자 앱의 QR로 등록"))
@@ -1090,6 +1138,9 @@ class MainActivity : Activity() {
             ui.row("앱 구분 시험", FilterVpnService.Stats.text(), if (FilterVpnService.Stats.probe) "켜짐" else "꺼짐", "🔍", Tone.NEUTRAL, Palette.PRIMARY) {
                 FilterVpnService.Stats.probe = !FilterVpnService.Stats.probe; nav.refresh(force = true)
             },
+            if (Protection.isLight(this@MainActivity)) ui.row("상시 VPN (설정)", "가벼운 모드: 설정 → VPN → KidGuard 톱니 → 상시 VPN", null, "🔐", Tone.NEUTRAL) {
+                openExternal(Intent(Settings.ACTION_VPN_SETTINGS))
+            } else
             ui.row("VPN 락다운", "필터가 꺼지면 인터넷을 모두 막습니다", if (store.lockdown) "켜짐" else "꺼짐", "🔐",
                 if (store.lockdown) Tone.SUCCESS else Tone.NEUTRAL, Palette.PRIMARY) {
                 Dialogs.confirm(this@MainActivity, "VPN 락다운 ${if (store.lockdown) "끄기" else "켜기"}",
@@ -1114,6 +1165,133 @@ class MainActivity : Activity() {
                 }
             })
         }
+    }
+
+    // ================= 모드 (강한 모드 / 가벼운 모드) =================
+
+    /** 처음 설정 전: 관리 권한이 없으면 모드를 고른다. */
+    internal fun modeChoiceScreen(): Screen = Screen("어떻게 보호할까요?", "처음 한 번 고릅니다", autoRefresh = false) {
+        addView(ui.notice("이 폰에는 KidGuard 관리 권한이 없습니다. Family Link로 감독되는 Google 계정을 쓰는 폰은 관리 권한을 둘 수 없습니다 (한 폰에 관리자는 하나뿐). 그런 폰은 가벼운 모드로 설정하세요.", Tone.INFO, "🧭"))
+        addView(ui.card {
+            addView(ui.heading("🍃  가벼운 모드 (Family Link와 함께)"))
+            addView(ui.body("초기화 없이 지금 폰에 바로 설정합니다. Family Link가 폰 관리·앱 설치 승인·사용 시간·위치를 맡고, KidGuard는 폰 전체 사이트 필터, 문자로 원격 제어, 인터넷 열기·닫기, 시간 더 주기, 지금 잠그기, 알람, 매일 보고를 맡습니다.").apply { setPadding(0, ui.dp(6), 0, ui.dp(4)) })
+            addView(ui.caption("한계: 자녀가 설정에서 VPN을 끊거나 권한을 끌 수 있습니다 (끄면 보호자에게 바로 알림). 초기화·안전 모드·다른 VPN은 막지 못합니다."))
+            addView(ui.button("가벼운 모드로 설정") {
+                store.mode = Store.MODE_LIGHT
+                store.lightGranted = null
+                nav.home(); resumeSetup()
+            })
+        })
+        addView(ui.card {
+            addView(ui.heading("🛡️  강한 모드 (관리 권한)"))
+            addView(ui.body("공장 초기화 후 QR(또는 PC)로 관리 권한을 등록합니다. 설정 우회(초기화, 안전 모드, 개발자 옵션, 다른 VPN)까지 막고, 자녀가 필터를 끌 수 없습니다. Family Link 감독 계정과는 함께 쓸 수 없습니다.").apply { setPadding(0, ui.dp(6), 0, 0) })
+            addView(ui.button("관리 권한 등록 방법", ButtonStyle.SECONDARY) { nav.push(ownerGuideScreen()) })
+        })
+        addView(ui.caption("두 모드의 자세한 차이는 저장소의 docs/MODES.md 에 있습니다. 나중에 감독을 끝내면 초기화 후 강한 모드로 바꿀 수 있습니다.").apply { setPadding(ui.dp(4), ui.dp(12), 0, 0) })
+    }
+
+    /** 보호자 설정 → 모드: 지금 모드, 두 모드의 차이, Family Link와 나눠 쓰기, 강한 모드로 바꾸기. */
+    internal fun modeScreen(): Screen = Screen("모드", "강한 모드와 가벼운 모드") {
+        val mode = policy.mode
+        addView(ui.hero(mode?.label ?: "보호 꺼짐", mode?.detail ?: "모드를 고르지 않았습니다", if (mode == null) Tone.NEUTRAL else Tone.INFO, if (mode == kidguard.core.ProtectionMode.LIGHT) "🍃" else "🛡️"))
+        val light = mode == kidguard.core.ProtectionMode.LIGHT
+        if (light) addView(ui.button("권한 받기", ButtonStyle.SECONDARY) { nav.push(lightPermissionsScreen()) })
+        addView(ui.sectionLabel(if (light) "가벼운 모드에서 되는 것" else "두 모드의 차이"))
+        kidguard.core.Feature.entries.forEach { f ->
+            val sup = f.support(mode ?: kidguard.core.ProtectionMode.STRONG)
+            addView(ui.card(12) {
+                addView(ui.text("${sup.level.mark}  ${f.title}", 15f, bold = true))
+                addView(ui.caption(sup.how).apply { setPadding(0, ui.dp(4), 0, 0) })
+                if (!light) addView(ui.caption("가벼운 모드: ${f.light.level.mark} ${f.light.how}").apply { setPadding(0, ui.dp(4), 0, 0) })
+                if (light) f.familyLink?.let { addView(ui.caption("Family Link: $it", Tone.INFO.fg).apply { setPadding(0, ui.dp(4), 0, 0) }) }
+            }.apply { (layoutParams as? LinearLayout.LayoutParams)?.topMargin = ui.dp(6) })
+        }
+        if (light) addView(strongModeCard())
+    }
+
+    /** 가벼운 모드 → 강한 모드로 바꾸는 길 (Family Link 감독을 끝냈을 때). */
+    private fun strongModeCard() = ui.card {
+        background = ui.rounded(Tone.NEUTRAL.bg, 16)
+        addView(ui.heading("강한 모드로 바꾸기"))
+        addView(ui.body("자녀가 14세가 되어 감독을 끝내거나 Family Link를 그만두면 강한 모드로 바꿀 수 있습니다.\n" +
+            "1. 보호자 설정 → 보호 상태 → 완전 해제 (또는 보호자 앱에서 RELEASE)\n" +
+            "2. Family Link에서 감독 끝내기, 폰의 계정 백업 (사진·연락처·카카오톡 채팅)\n" +
+            "3. 공장 초기화 → 첫 화면 6번 누르기 → 보호자 앱의 '자녀 폰 등록 QR'로 등록 (관리 권한 등록 방법 참고)\n" +
+            "4. 처음 설정을 다시 하고, Google 계정은 '계정 추가 허용' 중에 로그인").apply { setPadding(0, ui.dp(6), 0, ui.dp(4)) })
+        addView(ui.button("관리 권한 등록 방법", ButtonStyle.SECONDARY) { nav.push(ownerGuideScreen()) })
+    }
+
+    /** 첫 화면: 가벼운 모드에서 꼭 필요한 권한이 빠졌으면 빨간 카드. */
+    private fun addLightWarning(target: LinearLayout) {
+        if (!store.isConfigured || store.setupStep in 0..3) return
+        val missing = kidguard.core.LightPermissions.missing(LightState.granted(this)).filter { it.required }
+        if (missing.isEmpty()) return
+        target.addView(ui.card {
+            background = ui.rounded(Tone.DANGER.bg, 16)
+            addView(ui.text("🔑  권한이 빠졌습니다: ${missing.joinToString(", ") { it.label }}", 17f, Tone.DANGER.fg, bold = true))
+            addView(ui.body("못 쓰는 기능: " + missing.joinToString("; ") { it.breaks } + ". 보호자에게 알렸습니다.").apply { setPadding(0, ui.dp(6), 0, 0) })
+            addView(ui.button("권한 받기") { nav.push(lightPermissionsScreen()) })
+        })
+    }
+
+    /** 가벼운 모드 권한 받기 화면 (처음 설정 4단계와 보호자 설정에서). 누구나 열 수 있다 (권한을 켜는 것만 함). */
+    internal fun lightPermissionsScreen(): Screen = Screen("권한 받기", "가벼운 모드에 필요한 권한") {
+        addView(ui.notice("하나씩 눌러 켜 주세요. 빨간 것은 꼭 필요하고, 켜지 않으면 적힌 기능을 쓸 수 없습니다. 켜 둔 권한이 꺼지면 보호자에게 바로 알립니다.", Tone.INFO, "🔑"))
+        addLightPermissionRows(this)
+        addView(ui.sectionLabel("Family Link에서 할 일 (보호자 폰)"))
+        addView(ui.card {
+            addView(ui.body("• KidGuard를 '항상 허용' 앱으로 (사용 시간이 끝나도 막히지 않게)\n" +
+                "• 개발자 옵션 막기, 출처를 알 수 없는 앱 설치 막기 (KidGuard 설치·업데이트 때만 잠시 허용)\n" +
+                "• 앱 설치 승인, 앱별 사용 시간, 위치\n" +
+                "• 자녀가 KidGuard 권한을 끄지 못하게 할 수 있는지는 기기마다 다릅니다 (검증 0-3)").apply { setPadding(0, ui.dp(4), 0, 0) })
+        })
+    }
+
+    /** 권한 한 줄씩: 켜짐(초록) / 꺼짐(꼭 필요하면 빨강, 선택이면 노랑) + 못 쓰는 기능. 누르면 그 설정으로. */
+    private fun addLightPermissionRows(target: LinearLayout) {
+        val granted = LightState.granted(this)
+        val k = kidguard.core.LightPermissions.Key.entries
+        val missingRequired = k.count { it.required && it !in granted }
+        target.addView(ui.notice(if (missingRequired == 0) "꼭 필요한 권한이 모두 켜져 있습니다" else "꼭 필요한 권한 ${missingRequired}개가 꺼져 있습니다",
+            if (missingRequired == 0) Tone.SUCCESS else Tone.DANGER, if (missingRequired == 0) "✅" else "⛔"))
+        target.addView(ui.listCard(k.map { key ->
+            val on = key in granted
+            val tone = when { on -> Tone.SUCCESS; key.required -> Tone.DANGER; else -> Tone.WARNING }
+            ui.row(key.label, if (on) "켜짐" else "꺼지면 못 씀: ${key.breaks}", if (on) "켜짐" else "켜기", LIGHT_ICONS[key], tone, tone.fg) { openLightPermission(key) }
+        }))
+        target.addView(ui.listCard(listOf(
+            ui.row("상시 VPN 켜기 (권장)", "설정 → VPN → KidGuard 톱니 → '상시 VPN'. 재부팅 뒤에도 필터가 저절로 켜집니다", null, "🔁", Tone.INFO) {
+                openExternal(Intent(Settings.ACTION_VPN_SETTINGS))
+            },
+            ui.row("'제한된 설정' 허용", "문자·접근성이 회색으로 눌리지 않을 때: 앱 정보 → ⋮ → 제한된 설정 허용", null, "🧩", Tone.NEUTRAL) {
+                openExternal(PermissionHelp.appInfoIntent(this@MainActivity))
+            },
+        )).apply { (layoutParams as? LinearLayout.LayoutParams)?.topMargin = ui.dp(8) })
+    }
+
+    @android.annotation.SuppressLint("BatteryLife")
+    private fun openLightPermission(key: kidguard.core.LightPermissions.Key) {
+        val pkgUri = android.net.Uri.parse("package:$packageName")
+        runCatching {
+            when (key) {
+                kidguard.core.LightPermissions.Key.SMS -> PermissionHelp.request(this, REQ_SMS)
+                kidguard.core.LightPermissions.Key.VPN -> VpnService.prepare(this)?.let { openExternal(it, REQ_VPN) }
+                    ?: run { InternetGate.apply(this); Dialogs.toast(this, "VPN 연결이 이미 허용되어 있습니다. 필터를 켭니다") }
+                kidguard.core.LightPermissions.Key.DEVICE_ADMIN -> openExternal(Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
+                    .putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN, KidGuardAdminReceiver.component(this))
+                    .putExtra(android.app.admin.DevicePolicyManager.EXTRA_ADD_EXPLANATION, "보호자의 '지금 잠그기'로 화면을 끄고, KidGuard를 바로 지우지 못하게 합니다. 끄면 보호자에게 알림이 갑니다."))
+                kidguard.core.LightPermissions.Key.OVERLAY -> openExternal(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, pkgUri))
+                kidguard.core.LightPermissions.Key.USAGE -> openExternal(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                kidguard.core.LightPermissions.Key.ACCESSIBILITY -> {
+                    Dialogs.info(this, "접근성 켜기", "설정 → 접근성 → 설치된 앱(설치된 서비스) → 'KidGuard 앱 시간 제한' → 켜기.\n\n회색으로 켜지지 않으면 '제한된 설정' 허용을 먼저 하세요. KidGuard는 앞에 열린 앱 이름만 보고 화면 내용은 읽지 않습니다.")
+                    openExternal(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                }
+                kidguard.core.LightPermissions.Key.NOTIFICATIONS ->
+                    if (android.os.Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIFY)
+                    else openExternal(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+                kidguard.core.LightPermissions.Key.BATTERY -> openExternal(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkgUri))
+            }
+        }.onFailure { Dialogs.info(this, key.label, "설정 화면을 열 수 없습니다: ${it.message}. 설정 앱에서 직접 켜 주세요.") }
     }
 
     // ================= 비상 코드 (보호자 휴대폰을 쓸 수 없을 때) =================
@@ -1224,6 +1402,13 @@ class MainActivity : Activity() {
     companion object {
         private const val REQ_VPN = 1
         private const val REQ_SMS = 2
+        private const val REQ_NOTIFY = 3
+        private val LIGHT_ICONS = mapOf(
+            kidguard.core.LightPermissions.Key.SMS to "💬", kidguard.core.LightPermissions.Key.VPN to "🌐",
+            kidguard.core.LightPermissions.Key.DEVICE_ADMIN to "🛠️", kidguard.core.LightPermissions.Key.OVERLAY to "📌",
+            kidguard.core.LightPermissions.Key.USAGE to "📊", kidguard.core.LightPermissions.Key.ACCESSIBILITY to "♿",
+            kidguard.core.LightPermissions.Key.NOTIFICATIONS to "🔔", kidguard.core.LightPermissions.Key.BATTERY to "🔋",
+        )
         private const val REFRESH_MS = 30_000L
     }
 }

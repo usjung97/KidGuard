@@ -110,6 +110,16 @@ object CommandGuide {
         append("자세한 설명: 보호자 앱 → 직접 명령 → 명령 설명")
     }.trim()
 
+    /**
+     * 이 명령이 가벼운 모드에서 어떻게 되는지 (보호자 앱 명령 설명의 표시). 예시 중 가장 약한 것
+     * (예: RULE ADD 는 DEVICE 예시와 LIMIT 예시 중 LIMIT 쪽).
+     */
+    fun lightSupport(e: Entry): Support {
+        val all = e.examples.map { ModeTable.lightSupport(it) }
+        val worst = all.maxBy { it.level.ordinal }
+        return worst.copy(short = all.filter { it.level != Level.FULL }.map { it.short }.distinct().joinToString("; ").ifEmpty { worst.short })
+    }
+
     /** docs/COMMANDS.md */
     fun markdown(): String = buildString {
         appendLine("# KidGuard 문자 명령")
@@ -118,15 +128,17 @@ object CommandGuide {
         appendLine()
         appendLine("- **보호자 앱**의 `직접 명령 (고급)`에서는 명령만 넣으면 됩니다. `KG`와 코드는 앱이 붙입니다.")
         appendLine("- **보호자 앱 없이 다른 폰에서** 보낼 때: `KG <OTP 6자리>`로 관리 모드(15분)를 열고 `KG 명령`, 또는 한 번에 `KG 123456 명령`. 비상 코드(숫자 6자리)로는 `KG 482913 명령` (빌린 폰에서도 됨) (`MASTER NEW`·`MASTER OFF` 제외).")
+        appendLine("- **가벼운 모드** 열: ✅ 그대로 · ⚠️ 일부만 (권한에 따라) · ❌ 할 수 없음 (\"가벼운 모드에서는 할 수 없습니다\" 답장). 자세한 차이는 [MODES.md](MODES.md).")
         appendLine()
         GROUPS.forEach { g ->
             appendLine("## ${g.title}")
             appendLine()
-            appendLine("| 명령 | 뜻 | 예시 |")
-            appendLine("|---|---|---|")
+            appendLine("| 명령 | 뜻 | 예시 | 가벼운 모드 |")
+            appendLine("|---|---|---|---|")
             g.entries.forEach { e ->
                 val note = e.note?.takeIf { e.format != "RULE ADD 규칙" }?.let { " (${it})" }.orEmpty()
-                appendLine("| `${e.format.replace("|", "\\|")}` | ${e.meaning}${note}${if (e.dangerous) " ⚠️" else ""} | ${e.examples.joinToString(" ") { "`$it`" }} |")
+                val light = lightSupport(e)
+                appendLine("| `${e.format.replace("|", "\\|")}` | ${e.meaning}${note}${if (e.dangerous) " ⚠️" else ""} | ${e.examples.joinToString(" ") { "`$it`" }} | ${light.level.mark}${if (light.level == Level.FULL) "" else " " + light.short} |")
             }
             appendLine()
             if (g.title == "규칙") { appendLine("규칙 문법:"); appendLine(); RULE_SYNTAX.lines().forEach { appendLine("- $it") }; appendLine() }

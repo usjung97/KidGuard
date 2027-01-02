@@ -160,7 +160,8 @@ class FilterVpnService : VpnService() {
         Log.i(TAG, "tunnel down")
     }
 
-    override fun onRevoke() { stopTunnel(); super.onRevoke() }
+    /** 시스템이 VPN을 끊었다 (설정에서 끊음, 다른 VPN 앱). 가벼운 모드에서는 보호자에게 알린다. */
+    override fun onRevoke() { stopTunnel(); super.onRevoke(); Watchdog.onVpnRevoked(this) }
     override fun onDestroy() {
         stopTunnel(); pool.shutdownNow()
         if (running === this) running = null

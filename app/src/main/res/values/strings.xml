@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 설정 → 접근성의 KidGuard 설명 (가벼운 모드에서만 씀) -->
+    <string name="accessibility_description">보호자가 정한 사용 금지 시간·하루 사용 시간이 끝난 앱을 닫고, 잠금 시간에 다른 앱으로 나가지 못하게 합니다. 앞에 열린 앱의 이름만 보고 화면 내용은 읽지 않습니다. (KidGuard 가벼운 모드)</string>
+</resources>

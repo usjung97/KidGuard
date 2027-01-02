@@ -19,8 +19,8 @@ object InternetGate {
     fun apply(context: Context) {
         val store = Store.get(context)
         val policy = PolicyManager(context)
-        // 인터넷 전체 허용(OPEN) 중이거나 보호 기능 일시 해제 중이면 VPN 필터를 끈다.
-        val open = store.isOpen() || store.isSuspended()
+        // 인터넷 전체 허용(OPEN) 중이거나 보호 기능 일시 해제 중이면 VPN 필터를 끈다. 가벼운 모드를 완전 해제했어도 끈다.
+        val open = store.isOpen() || store.isSuspended() || store.mode == Store.MODE_LIGHT_RELEASED && !policy.isDeviceOwner
         Log.i(TAG, "InternetGate.apply open=$open lockdown=${store.lockdown}")
 
         if (open) {
@@ -73,8 +73,9 @@ class BootReceiver : BroadcastReceiver() {
             InternetGate.apply(context)
             TimeLimits.enforce(context)
             StatusReport.scheduleDaily(context)
-            PolicyManager(context).closeAccountsIfExpired()
-            PolicyManager(context).resumeIfExpired()
+            Protection.of(context).closeAccountsIfExpired()
+            Protection.of(context).resumeIfExpired()
+            Watchdog.schedule(context) // 가벼운 모드: 우회 감지 주기 점검 (강한 모드는 아무것도 안 함)
             Recovery.migrate(context)
             Remote.start(context)
             SimWatch.check(context)

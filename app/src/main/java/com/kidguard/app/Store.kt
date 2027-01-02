@@ -208,8 +208,8 @@ class Store private constructor(private val prefs: SharedPreferences) {
         }
     }
 
-    @Synchronized
-    fun addCommandLog(e: CommandEntry) {
+    /** Store 는 부를 때마다 새로 만들어지므로 모든 인스턴스가 같은 잠금을 쓴다 (알림 스레드와 동시에 쓸 때 기록이 사라지지 않게). */
+    fun addCommandLog(e: CommandEntry) = synchronized(LOG_LOCK) {
         val arr = org.json.JSONArray()
         (commandLog() + e).takeLast(50).forEach {
             arr.put(org.json.JSONObject().put("t", it.atMs).put("f", it.from).put("x", it.text).put("r", it.result).put("ok", it.ok))
@@ -294,6 +294,19 @@ class Store private constructor(private val prefs: SharedPreferences) {
     fun isOpen(now: Long = System.currentTimeMillis()) = openUntil > now
     val isConfigured get() = secret != null && parentNumbers.isNotEmpty()
 
+    /**
+     * 보호 모드 선택 ([MODE_LIGHT], [MODE_LIGHT_RELEASED], 또는 ""). 관리 권한이 있으면 이 값과 상관없이 강한 모드다 ([Protection.of]).
+     * 관리 권한 없이 처음 설정에서 "가벼운 모드로 설정"을 고르면 [MODE_LIGHT].
+     */
+    var mode: String
+        get() = prefs.getString("protection_mode", "")!!
+        set(v) = prefs.edit().putString("protection_mode", v).apply()
+
+    /** 가벼운 모드: 마지막으로 확인한 켜진 권한 ([Watchdog] 이 비교해 꺼진 것을 알린다). null 이면 아직 확인 전. */
+    var lightGranted: Set<kidguard.core.LightPermissions.Key>?
+        get() = prefs.getStringSet("light_granted", null)?.mapNotNull { n -> kidguard.core.LightPermissions.Key.entries.firstOrNull { it.name == n } }?.toSet()
+        set(v) = prefs.edit().putStringSet("light_granted", v?.map { it.name }?.toSet()).apply()
+
     /** QR 로 관리 권한을 막 등록함: 다음에 앱을 열면 처음 설정으로 바로 간다 (QrSetup). */
     var continueSetup: Boolean
         get() = prefs.getBoolean(K_CONTINUE_SETUP, false)
@@ -331,6 +344,9 @@ class Store private constructor(private val prefs: SharedPreferences) {
         private const val K_RECOVERY_KIND = "recovery_kind"
         private const val K_CMD_LOG = "command_log"
         const val SUSPEND_FOREVER = Long.MAX_VALUE
+        const val MODE_LIGHT = "light"
+        /** 가벼운 모드에서 완전 해제함: 필터·규칙을 다시 켜지 않는다. */
+        const val MODE_LIGHT_RELEASED = "light-released"
         private const val K_MAIL_TO = "mail_to"
         private const val K_SMTP_USER = "smtp_user"
         private const val K_SMTP_PASS = "smtp_pass"
@@ -351,6 +367,8 @@ class Store private constructor(private val prefs: SharedPreferences) {
         private const val K_SUSPENDED = "suspended"
         private const val K_DECISION = "decision"
         private const val K_CONTINUE_SETUP = "continue_setup"
+
+        private val LOG_LOCK = Any()
 
         /** 검증용 기본 허용목록. */
         val DEFAULT_ALLOW = setOf("ebs.co.kr", "ebsi.co.kr")

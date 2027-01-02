@@ -17,16 +17,30 @@ object Commands {
         return "새 버전 확인 중 (지금 ${com.kidguard.ui.AppUpdater.installedVersionName(app)}). 결과는 따로 알려 드립니다"
     }
 
+    /** 가벼운 모드에서 권한이 없어 규칙이 동작하지 않으면 덧붙이는 말. */
+    private fun lightRuleNote(context: Context, rule: String): String {
+        if (!Protection.isLight(context)) return ""
+        val need = when (kidguard.core.ModeTable.ruleFeature(rule)) {
+            kidguard.core.Feature.APP_LIMITS -> listOf(kidguard.core.LightPermissions.Key.ACCESSIBILITY) +
+                (if (rule.trim().uppercase().startsWith("LIMIT")) listOf(kidguard.core.LightPermissions.Key.USAGE) else emptyList())
+            kidguard.core.Feature.LOCK -> listOf(kidguard.core.LightPermissions.Key.OVERLAY, kidguard.core.LightPermissions.Key.DEVICE_ADMIN)
+            else -> emptyList()
+        }.filter { !LightState.has(context, it) }
+        return if (need.isEmpty()) "" else "\n⚠️ 가벼운 모드: ${need.joinToString(", ") { it.label }} 권한이 없어 이 규칙이 제대로 동작하지 않습니다. Family Link에서 하거나 자녀 폰에서 권한을 켜 주세요"
+    }
+
     /**
      * 명령을 실행하고 답장 내용을 돌려준다. [from] 은 보낸 곳(전화번호 또는 [Remote.FROM]),
      * [reply] 는 나중에 따로 알릴 것(업데이트 진행)을 보낼 방법.
      */
     fun execute(context: Context, command: Command, from: String, reply: (String) -> Unit): String {
         val store = Store.get(context)
-        val policy = PolicyManager(context)
+        val policy = Protection.of(context)
         store.noteLinkCommand(net = from == Remote.FROM) // 이 길로 보호자 명령이 닿는다
+        // 지금 모드에서 할 수 없는 명령 (가벼운 모드의 ACCOUNTS 등). 강한 모드는 모두 된다
+        policy.mode?.let { m -> kidguard.core.ModeTable.refusal(m, command)?.let { return it } }
         return when (command) {
-            Command.Lock -> { policy.lockNow(); "화면 잠금" }
+            Command.Lock -> policy.lockNow()
             is Command.OpenInternet -> { InternetGate.open(context, command.minutes); "OK ${command.minutes}분" }
             Command.CloseInternet -> { InternetGate.close(context); "OK" }
             is Command.AllowDomain -> command.pkg?.let { SiteEdits.allowForApp(context, command.domain, it) }
@@ -46,7 +60,7 @@ object Commands {
             Command.Rules -> RuleBook.numbered(store.rulesText)
             is Command.RuleAdd -> {
                 store.rulesText = RuleBook.add(store.rulesText, command.rule)
-                "추가함\n" + RuleBook.numbered(store.rulesText) + "\n지금: " + TimeLimits.describe(TimeLimits.enforce(context))
+                "추가함\n" + RuleBook.numbered(store.rulesText) + "\n지금: " + TimeLimits.describe(TimeLimits.enforce(context)) + lightRuleNote(context, command.rule)
             }
             is Command.RuleDel -> RuleBook.delete(store.rulesText, command.number)?.let {
                 store.rulesText = it

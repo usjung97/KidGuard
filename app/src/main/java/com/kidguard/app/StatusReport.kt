@@ -30,6 +30,11 @@ object StatusReport {
             "VPN=${if (FilterVpnService.running != null) "켜짐" else "꺼짐"}",
             "버전 ${runCatching { com.kidguard.ui.AppUpdater.installedVersionName(context) }.getOrDefault("?")}",
         )
+        // 가벼운 모드: 모드와 빠진 권한 (보호자 앱의 우회 감지 표시). 강한 모드 상태 문자는 그대로
+        if (Protection.isLight(context)) {
+            parts += "모드=${kidguard.core.ProtectionMode.LIGHT.word}"
+            parts += kidguard.core.LightPermissions.statusPart(LightState.granted(context))
+        }
         SimWatch.ownNumber(context)?.let { parts += "번호 ${kidguard.core.PhoneNumbers.format(it)}" }
         if (store.isSuspended(now)) {
             parts += "일시해제 " + if (store.suspendUntil == Store.SUSPEND_FOREVER) "다시 켤 때까지"
@@ -89,6 +94,7 @@ object StatusReport {
         override fun onReceive(context: Context, intent: Intent) {
             TimeLimits.enforce(context)
             SimWatch.check(context)
+            Watchdog.check(context)
             val text = text(context)
             Store.get(context).parentNumbers.forEach { send(context, it, text) }
             scheduleDaily(context)

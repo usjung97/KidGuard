@@ -38,10 +38,10 @@ class RemoteService : Service() {
         private const val CHANNEL = "kidguard_link"
         private val main = Handler(Looper.getMainLooper())
 
-        /** 지금 이 서비스가 필요한지: 관리 권한이 있고, 연결돼 있고, 인터넷 제어 주소가 있고, VPN이 꺼져 있을 때. */
+        /** 지금 이 서비스가 필요한지: 보호 중이고 (강한 모드는 관리 권한, 가벼운 모드), 연결돼 있고, 인터넷 제어 주소가 있고, VPN이 꺼져 있을 때. */
         fun needed(context: Context): Boolean {
             val store = Store.get(context)
-            return Remote.configured && store.secret != null && PolicyManager(context).isDeviceOwner && FilterVpnService.running == null
+            return Remote.configured && store.secret != null && Protection.of(context).isActive && FilterVpnService.running == null
         }
 
         /**

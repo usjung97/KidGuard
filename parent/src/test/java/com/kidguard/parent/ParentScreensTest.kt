@@ -350,4 +350,29 @@ class ParentScreensTest {
         a.nav.push(a.enrollQrScreen())
         Shot.screen(a, "parent-31-enroll-qr-no-repo")
     }
+
+    /** 가벼운 모드 자녀 폰 (Family Link와 함께): 상태 카드의 모드, 우회 감지, 못 쓰는 버튼 안내. */
+    @Test fun lightMode() {
+        configure()
+        val now = System.currentTimeMillis()
+        val clock = java.text.SimpleDateFormat("HH:mm").format(java.util.Date(now - 3 * 60_000))
+        store.lastStatusText = "[KidGuard] STATUS: [KidGuard] 폰시각 $clock | DO=아니오 | VPN=켜짐 | 버전 0.9-poc | 모드=가벼운 | 빠짐=없음 | 마스터키 8개 | 지금: 제한 없음"
+        store.lastStatusAt = now - 3 * 60_000
+        org.junit.Assert.assertEquals(kidguard.core.ProtectionMode.LIGHT, store.mode)
+        val a = launch()
+        // 관리 권한이 없어도 "보호가 꺼져 있습니다"가 아니다
+        Shot.screen(a, "parent-45-home-light")
+        // 자녀가 VPN을 끊음 → 자녀 폰의 우회 감지 알림 (문자)
+        Link.onSms(app, "010-9876-5432", "[KidGuard] ALERT: 빠짐=VPN | VPN 연결이 꺼졌습니다 (자녀 폰 설정에서 끊었거나 다른 VPN 앱을 켬) → 사이트 필터가 동작하지 않아 모든 사이트가 열립니다")
+        org.junit.Assert.assertEquals(listOf(kidguard.core.LightPermissions.Key.VPN), store.bypass)
+        a.nav.refresh(force = true); Shot.screen(a, "parent-46-home-light-bypass")
+        // 다시 켠 뒤의 상태 문자가 더 새로우면 우회 감지가 사라진다
+        store.lastStatusText = store.lastStatusText.replace("VPN=켜짐", "VPN=켜짐")
+        store.lastStatusAt = System.currentTimeMillis() + 1_000
+        org.junit.Assert.assertEquals(emptyList<kidguard.core.LightPermissions.Key>(), store.bypass)
+        // 계정 추가 허용은 Family Link 안내로 바뀐다
+        a.nav.push(a.appsScreen()); Shot.screen(a, "parent-47-apps-light"); a.nav.back()
+        a.openGroups += listOf("앱", "사용 시간")
+        a.nav.push(a.commandGuideScreen()); Shot.screen(a, "parent-48-command-guide-light")
+    }
 }

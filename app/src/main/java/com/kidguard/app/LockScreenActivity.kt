@@ -54,17 +54,21 @@ class LockScreenActivity : Activity() {
             padForSystemBars()
         }
         setContentView(scroll)
+        // 가벼운 모드: 기기 관리자로 화면을 끈 뒤에도 잠금 화면 위에 보이게 (Lock Task가 없으므로)
+        if (Protection.isLight(this)) setShowWhenLocked(true)
     }
 
     override fun onResume() {
         super.onResume()
         running = this
+        visible = true
         refresh()
         handler.removeCallbacks(recheck)
         handler.post(recheck) // 화면이 다시 켜졌을 때 이미 끝난 잠금이면 바로 푼다
     }
 
     override fun onPause() {
+        visible = false
         handler.removeCallbacks(recheck)
         super.onPause()
     }
@@ -74,7 +78,8 @@ class LockScreenActivity : Activity() {
         if (!store.deviceLocked) { release(); return }
         draw(store)
         // Device Owner가 허용 목록에 올려 두었으면 바로 키오스크 모드, 아니면 화면 고정 확인창이 뜬다.
-        runCatching { startLockTask() }.onFailure { Log.w("KidGuard", "startLockTask failed: $it") }
+        // 가벼운 모드는 키오스크를 쓸 수 없다 (확인창만 뜸): 덮개 화면과 접근성 서비스로 대신한다.
+        if (!Protection.isLight(this)) runCatching { startLockTask() }.onFailure { Log.w("KidGuard", "startLockTask failed: $it") }
     }
 
     private fun draw(store: Store) {
@@ -128,7 +133,7 @@ class LockScreenActivity : Activity() {
     override fun onBackPressed() { /* 뒤로 가기 무시 */ }
 
     fun release() {
-        runCatching { stopLockTask() }
+        if (!Protection.isLight(this)) runCatching { stopLockTask() }
         finish()
     }
 
@@ -140,9 +145,12 @@ class LockScreenActivity : Activity() {
 
     companion object {
         @Volatile private var running: LockScreenActivity? = null
+        /** 앞에 보이는지 (가벼운 모드: 뒤로 밀려 있으면 다시 앞으로 띄운다). */
+        @Volatile private var visible = false
 
         fun show(context: Context) {
-            running?.let { it.runOnUiThread { it.refresh() }; return }
+            // 강한 모드는 키오스크로 늘 앞에 있다. 가벼운 모드는 다른 앱 뒤로 밀렸을 수 있어 그때는 다시 띄운다
+            running?.takeIf { visible || !Protection.isLight(context) }?.let { it.runOnUiThread { it.refresh() }; return }
             // 백그라운드에서 화면 띄우기: Device Owner 앱은 허용된다 (검증 항목 4-2).
             runCatching {
                 context.startActivity(

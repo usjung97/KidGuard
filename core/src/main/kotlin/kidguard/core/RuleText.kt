@@ -147,7 +147,7 @@ object ReplyParser {
     private val VERBS = listOf(
         "APP SITES", "RULE ADD", "RULE DEL", "EXEMPT ADD", "EXEMPT DEL", "MASTER NEW", "MASTER OFF", "RECOVER CANCEL", "RING STOP", "PARENT ADD", "PARENT DEL", "PARENTS",
         "LOCK", "OPEN", "CLOSE", "ALLOW", "DENY", "SITES", "RING", "STATUS", "RELEASE", "BONUS", "PAUSE",
-        "RULES", "REPORT", "EXEMPTS", "APPLIST", "BLOCKED", "ACCOUNTS", "SUSPEND", "RESUME", "RECOVER", "UPDATE",
+        "RULES", "REPORT", "EXEMPTS", "APPLIST", "BLOCKED", "ACCOUNTS", "SUSPEND", "RESUME", "RECOVER", "UPDATE", "ALERT",
     )
 
     fun parse(text: String): Reply {
@@ -167,6 +167,7 @@ object ReplyParser {
         "REPORT" to "매일 보고 설정", "MASTER NEW" to "새 비상 코드", "MASTER OFF" to "비상 코드 없애기",
         "RELEASE" to "완전 해제", "HELP" to "명령 목록", "END" to "관리 모드 닫기",
         "RECOVER" to "연결 복구 열기", "RECOVER CANCEL" to "연결 복구 닫기", "UPDATE" to "앱 업데이트",
+        "ALERT" to "우회 감지",
     )
 
     /**
@@ -226,15 +227,18 @@ object ReplyParser {
     fun describeReply(text: String): String {
         KidStatus.parse(text)?.let { s ->
             return listOfNotNull(
+                s.mode?.takeIf { it == ProtectionMode.LIGHT }?.label,
                 "상태: ${s.now ?: "-"}",
                 s.suspended?.let { "일시 해제 ($it)" },
                 s.usage?.let { "오늘 사용 $it" },
                 s.vpnOn?.let { if (it) "필터 켜짐" else "⚠️ 필터 꺼짐" },
                 s.masterLeft?.let { "비상 코드 ${it}개" },
                 s.phoneClock?.let { "자녀 폰 시각 $it" },
+                s.missing?.takeIf { it.isNotEmpty() }?.let { m -> "⚠️ 빠진 권한: " + m.joinToString(", ") { it.label } },
             ).joinToString(" · ")
         }
         val r = parse(text)
+        if (r.verb == "ALERT") return "⚠️ 우회 감지: " + r.body.substringAfter(" | ", r.body)
         return r.verb?.let { "${NAMES[it] ?: it}: ${r.body}" } ?: r.body
     }
 

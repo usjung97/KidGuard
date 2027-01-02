@@ -199,6 +199,7 @@ class MainActivity : Activity() {
 
         val h = childHero()
         addView(ui.hero(h.first, h.second, h.third, h.fourth))
+        addModeCard(this)
         addView(kidNumberRow())
         store.released?.let {
             addView(ui.card(12) {
@@ -625,12 +626,38 @@ class MainActivity : Activity() {
         return when {
             System.currentTimeMillis() - store.lastStatusAt > 26 * 3_600_000L ->
                 Quad("하루 넘게 소식이 없습니다", "$ago 확인 · 전원, 신호, 초기화 여부를 확인하세요", Tone.DANGER, "❗")
-            s.deviceOwner == false -> Quad("보호가 꺼져 있습니다", "자녀 폰의 관리 권한이 없습니다 · $ago 확인", Tone.DANGER, "⚠️")
+            // 가벼운 모드는 관리 권한 없이 동작한다: 대신 빠진 권한(우회 감지)을 본다
+            s.deviceOwner == false && !s.isLight && store.lastAlertAt == 0L -> Quad("보호가 꺼져 있습니다", "자녀 폰의 관리 권한이 없습니다 · $ago 확인", Tone.DANGER, "⚠️")
+            store.mode == kidguard.core.ProtectionMode.LIGHT && store.bypass.any { it.critical || it.required } && protection()?.suspended != true ->
+                Quad("우회 감지: " + store.bypass.joinToString(", ") { it.label.substringBefore(" (") } + " 꺼짐",
+                    "가벼운 모드 · ${agoText(maxOf(store.lastStatusAt, store.lastAlertAt))} 확인", Tone.DANGER, "🚨")
             protection()?.suspended == true -> protection()!!.let { p -> Quad("보호 일시 해제 중", "${p.text} · ${agoText(p.at)} 확인$clockWarn", Tone.WARNING, "⏸️") }
             // 잠시 끄기 중의 상태 문자(필터 꺼짐)보다 '다시 켜기' 답장이 새로우면 경고하지 않는다
             s.vpnOn == false && store.protectionAt <= store.lastStatusAt -> Quad("사이트 필터가 꺼져 있습니다", "${s.now ?: ""} · $ago 확인$clockWarn", Tone.WARNING, "⚠️")
             else -> Quad("보호 중", "${s.now ?: "제한 없음"}${s.usage?.let { " · 오늘 $it" } ?: ""}\n$ago 확인$clockWarn", Tone.SUCCESS, "🛡️")
         }
+    }
+
+    /**
+     * 상태 카드 아래: 지금 모드. 가벼운 모드면 우회 감지(빠진 권한)를 눈에 띄게, 못 쓰는 버튼은 Family Link 안내.
+     */
+    private fun addModeCard(target: LinearLayout) {
+        val mode = store.mode ?: return
+        val light = mode == kidguard.core.ProtectionMode.LIGHT
+        val bypass = if (light) store.bypass else emptyList()
+        target.addView(ui.card(12) {
+            addView(ui.fact("모드", "${mode.label} (${mode.detail})"))
+            if (light) {
+                addView(ui.fact("우회 감지", if (bypass.isEmpty()) "없음 ✓" else bypass.joinToString(", ") { it.label.substringBefore(" (") } + " 꺼짐",
+                    if (bypass.isEmpty()) Tone.SUCCESS.fg else Tone.DANGER.fg))
+                bypass.forEach { k -> addView(ui.caption("• ${k.label}: ${k.breaks}", if (k.required) Tone.DANGER.fg else Palette.SUBTEXT).apply { setPadding(0, ui.dp(2), 0, 0) }) }
+                if (store.lastAlertAt > 0) addView(ui.caption("마지막 알림 ${agoText(store.lastAlertAt)} · " + ReplyParser.describeReply(store.lastAlertText).removePrefix("⚠️ 우회 감지: ").take(90)).apply { setPadding(0, ui.dp(6), 0, 0) })
+                if (bypass.isNotEmpty()) addView(ui.caption("자녀 폰의 KidGuard → 권한 받기에서 다시 켜야 합니다 (보호자 설정 코드 없이 열림).", Palette.TEXT).apply { setPadding(0, ui.dp(6), 0, 0) })
+                if (android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                    addView(ui.button("우회 감지 알림 받기 (알림 권한)", ButtonStyle.TEXT) { requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIFY) })
+                addView(ui.caption("폰 관리·앱 설치 승인·앱 사용 시간·위치는 Family Link에서 합니다.").apply { setPadding(0, ui.dp(6), 0, 0) })
+            }
+        }.apply { (layoutParams as? LinearLayout.LayoutParams)?.topMargin = ui.dp(8) })
     }
 
     /** 응답 대기 중 표시. [showLast] 면 대기 중이 아닐 때 마지막 답장 한 줄 (첫 화면용). */
@@ -1074,7 +1101,8 @@ class MainActivity : Activity() {
             ui.button("앱 목록 받기", ButtonStyle.SECONDARY) { send("APPLIST") },
         ))
         addView(ui.sectionLabel("삼성페이"))
-        addView(ui.card {
+        if (store.mode == kidguard.core.ProtectionMode.LIGHT) addView(ui.notice("가벼운 모드에서는 계정 추가 허용이 필요 없습니다 (계정은 Family Link에서 관리합니다). 삼성 월렛이 연결되지 않으면 위 '앱 고르기'에서 필터에서 빼세요.", Tone.NEUTRAL, "🍃"))
+        else addView(ui.card {
             addView(ui.body("삼성페이 처음 준비(관련 앱 추가, 삼성 계정 로그인)는 자녀 폰의 보호자 설정 → 금융·결제 앱에서 합니다. 멀리서 삼성 계정 로그인만 허용하려면 아래를 누르세요."))
             addView(ui.button("계정 추가 10분 허용", ButtonStyle.SECONDARY) { send("ACCOUNTS 10") })
         })
@@ -1097,7 +1125,8 @@ class MainActivity : Activity() {
             val ok = ReplyParser.protectionUntil(e.text, e.atMs) != null
             addView(ui.notice("${hm(e.atMs)} 자녀 폰 답장 · ${ReplyParser.describeReply(e.text)}", if (ok) Tone.SUCCESS else Tone.DANGER, if (ok) "✅" else "⚠️"))
         }
-        addView(ui.notice("잠시 끄면 자녀 폰의 사이트 필터, 사용 시간 규칙, 설정 제한이 꺼집니다. 관리 권한과 앱 삭제·초기화 차단, 문자 명령은 그대로 유지되어 언제든 다시 켤 수 있습니다.", Tone.NEUTRAL, "ℹ️"))
+        addView(ui.notice(if (store.mode == kidguard.core.ProtectionMode.LIGHT) "잠시 끄면 자녀 폰의 사이트 필터와 사용 시간 규칙이 꺼집니다 (가벼운 모드). 문자 명령과 우회 감지는 그대로라 언제든 다시 켤 수 있습니다."
+            else "잠시 끄면 자녀 폰의 사이트 필터, 사용 시간 규칙, 설정 제한이 꺼집니다. 관리 권한과 앱 삭제·초기화 차단, 문자 명령은 그대로 유지되어 언제든 다시 켤 수 있습니다.", Tone.NEUTRAL, "ℹ️"))
         addView(ui.button("잠시 끄기", if (p?.suspended == true) ButtonStyle.SECONDARY else ButtonStyle.PRIMARY) {
             Dialogs.duration(this@MainActivity, "얼마 동안 끌까요?", listOf(30, 60, 120, 240), 1440, "다시 켤 때까지") { m ->
                 if (m == null) Dialogs.confirm(this@MainActivity, "다시 켤 때까지 끕니다", "'다시 켜기'를 누를 때까지 자녀 폰의 보호 기능이 꺼집니다.", "끄기") { send("SUSPEND ALL") }
@@ -1379,6 +1408,9 @@ class MainActivity : Activity() {
     internal fun commandGuideScreen(): Screen = Screen("명령 설명", "예시를 누르면 입력칸에 채워집니다", autoRefresh = false) {
         if (!store.isConfigured) addView(ui.notice("자녀 폰과 연결하기 전에는 읽기만 할 수 있습니다. 연결한 뒤 '직접 명령 (고급)'에서 보냅니다.", Tone.NEUTRAL, "📖"))
         addView(ui.notice("이 앱에서는 명령만 넣으면 됩니다. 'KG'와 OTP·비상 코드는 앱이 붙입니다. 예시를 누르면 직접 명령 입력칸에 채워지고, 바로 보내지는 않습니다.", Tone.INFO, "ℹ️"))
+        val lightKid = store.mode == kidguard.core.ProtectionMode.LIGHT
+        addView(ui.notice(if (lightKid) "${store.kidName}은(는) 가벼운 모드입니다. ⚠️ 는 권한에 따라 일부만, ❌ 는 '가벼운 모드에서는 할 수 없습니다'를 답합니다 (Family Link에서 하세요)."
+            else "🍃 표시는 가벼운 모드(관리 권한 없이, Family Link와 함께)에서의 차이입니다. 강한 모드에서는 모두 됩니다.", Tone.NEUTRAL, "🧭"))
         kidguard.core.CommandGuide.GROUPS.forEach { g ->
             val open = g.title in openGroups
             addView(ui.listCard(listOf(ui.row((if (open) "▾ " else "▸ ") + g.title, g.entries.joinToString(" · ") { e -> e.format.split(' ').takeWhile { w -> w.isNotEmpty() && w.all { it.isUpperCase() } }.take(2).joinToString(" ") }.take(70), "${g.entries.size}", null, Tone.INFO) {
@@ -1389,6 +1421,9 @@ class MainActivity : Activity() {
                     addView(ui.text(e.format + if (e.dangerous) "  ⚠️" else "", 15f, if (e.dangerous) Tone.DANGER.fg else Palette.TEXT, bold = true).apply { typeface = android.graphics.Typeface.MONOSPACE })
                     addView(ui.body(e.meaning).apply { setPadding(0, ui.dp(4), 0, 0) })
                     e.note?.let { addView(ui.caption(it).apply { setPadding(0, ui.dp(4), 0, 0) }) }
+                    kidguard.core.CommandGuide.lightSupport(e).takeIf { it.level != kidguard.core.Level.FULL }?.let { l ->
+                        addView(ui.caption("🍃 가벼운 모드: ${l.level.mark} ${l.short}", if (l.level == kidguard.core.Level.NONE) Tone.DANGER.fg else Tone.WARNING.fg).apply { setPadding(0, ui.dp(4), 0, 0) })
+                    }
                     addView(ui.chips(e.examples.map { ex -> ui.chip(ex, false) {
                         if (!store.isConfigured) { Dialogs.toast(this@MainActivity, "자녀 폰과 연결한 뒤 보낼 수 있습니다"); return@chip }
                         commandDraft = ex; nav.back(); nav.replace(advancedScreen()); Dialogs.toast(this@MainActivity, "입력칸에 넣었습니다: $ex")
@@ -1432,6 +1467,7 @@ class MainActivity : Activity() {
     companion object {
         private const val REQ_AUTH = 1
         private const val REQ_SMS = 2
+        private const val REQ_NOTIFY = 4
         private const val TEST_TITLE = "연결 시험"
         private const val SUSPEND_TITLE = "보호 잠시 끄기"
         /** Google OTP (영어 이름 Google Authenticator) */

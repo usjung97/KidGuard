@@ -31,7 +31,7 @@ object Releaser {
         Thread {
             // 인터넷 알림을 먼저 보내고(관리 권한이 지워지면 보호자 연결 서비스가 멈춤) 해제한다
             if (replyTo != Remote.FROM) runCatching { Remote.pushToParent(app, full) }
-            val log = PolicyManager(app).release()
+            val log = Protection.of(app).release()
             onDone?.let { cb -> main.post { cb(log) } }
         }.start()
         return body

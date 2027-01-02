@@ -56,7 +56,7 @@ object Apps {
 
     /** 삼성페이 후보 중 설치된 것을 필터 제외에 넣는다. */
     fun exemptSamsungPay(context: Context): String {
-        val policy = PolicyManager(context)
+        val policy = Protection.of(context)
         val found = SAMSUNG_PAY_CANDIDATES.filter { policy.isInstalled(it.first) }
         if (found.isEmpty()) return "✗ 삼성페이 관련 앱을 찾지 못했습니다. KG APPLIST 로 이름을 확인해 주세요"
         setExempt(context, Store.get(context).exemptApps + found.map { it.first })
@@ -75,7 +75,7 @@ object AccountTimer {
     }
 
     class Receiver : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = PolicyManager(context).closeAccountsIfExpired()
+        override fun onReceive(context: Context, intent: Intent) = Protection.of(context).closeAccountsIfExpired()
     }
 }
 
@@ -90,6 +90,6 @@ object SuspendTimer {
     }
 
     class Receiver : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = PolicyManager(context).resumeIfExpired()
+        override fun onReceive(context: Context, intent: Intent) = Protection.of(context).resumeIfExpired()
     }
 }

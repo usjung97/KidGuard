@@ -24,13 +24,14 @@ import java.time.ZoneId
  *  - 기기 잠금  → LockScreenActivity (키오스크 모드, 전화만 가능)
  *  - 인터넷 차단 → Store.internetBlocked 를 FilterVpnService 가 읽어 모든 DNS를 막음
  *  - 앱 정지    → DevicePolicyManager.setPackagesSuspended
+ * 가벼운 모드에서는 잠금이 기기 관리자 화면 끄기 + 덮개 화면, 앱 정지가 접근성 서비스로 바뀐다 ([LightProtection]).
  */
 object TimeLimits {
     private const val TAG = "KidGuard"
 
     fun enforce(context: Context): Decision {
         val store = Store.get(context)
-        val policy = PolicyManager(context)
+        val policy = Protection.of(context)
         val rules = runCatching { TimeRuleParser.parse(store.rulesText) }
             .onFailure { Log.w(TAG, "rules invalid, ignoring: $it") }
             .getOrDefault(emptyList())
@@ -43,8 +44,8 @@ object TimeLimits {
         val d = TimeLimitEngine.evaluate(rules, now, bonus, pause, usage)
         Log.i(TAG, "enforce: $d")
 
-        // Device Owner가 아니면(등록 전이거나 RELEASE 후) 아무것도 강제하지 않는다.
-        if (!policy.isDeviceOwner) {
+        // 보호 중이 아니면(등록 전이거나 RELEASE 후) 아무것도 강제하지 않는다.
+        if (!policy.isActive) {
             store.internetBlocked = false
             store.deviceLocked = false
             store.lastDecisionText = "Device Owner 아님: 시간제한 꺼짐"
@@ -61,8 +62,10 @@ object TimeLimits {
             return Decision(false, false, emptySet(), listOf("일시 해제 중"))
         }
 
+        val wasLocked = store.deviceLocked
         store.internetBlocked = d.internetBlocked
         store.deviceLocked = d.deviceLocked
+        if (d.deviceLocked && !wasLocked) policy.onLockStarted() // 가벼운 모드: 화면을 한 번 끈다
         store.suspendedByUs = policy.setSuspended(d.suspendedApps, store.suspendedByUs)
         store.lastDecisionText = describe(d)
         if (d.deviceLocked) LockScreenActivity.show(context) else LockScreenActivity.dismiss()
