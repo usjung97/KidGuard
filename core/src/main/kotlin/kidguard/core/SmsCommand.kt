@@ -260,25 +260,8 @@ object SmsGate {
      */
     val MASTER_FORBIDDEN = setOf("MASTER OFF", "MASTER NEW")
 
-    val HELP = """
-        KG <OTP코드>: 관리 모드 열기(15분)
-        OPEN 분 / CLOSE: 인터넷 전체 허용/닫기
-        ALLOW 도메인 [패키지] / DENY 도메인 [패키지] / SITES [패키지|APPS]
-        BONUS 분 / PAUSE 분 (0=취소)
-        RULES / RULE ADD 규칙 / RULE DEL 번호
-        REPORT HH:MM|OFF / STATUS / LOCK
-        RING [초] [SOUND|VIBRATE|BOTH] / RING STOP: 알람 울리기/멈추기
-        APPLIST: 설치된 앱 / BLOCKED: 최근 차단된 사이트
-        EXEMPT ADD 패키지 / EXEMPT DEL 패키지 / EXEMPTS: 필터 제외 앱
-        ACCOUNTS 분: 계정 추가 허용 (0=닫기)
-        SUSPEND 분|ALL: 보호 기능 일시 해제 / RESUME: 다시 켜기
-        RECOVER: 새 보호자 앱 연결 열기 (2시간) / RECOVER CANCEL: 닫기
-        PARENT ADD 번호 / PARENT DEL 번호 / PARENTS: 보호자 번호
-        UPDATE: 새 버전 받아 설치 (인터넷 필요)
-        MASTER NEW: 새 마스터키를 이메일로 / MASTER NEW APP: 보호자 앱으로 (인터넷 제어)
-        MASTER OFF: 모두 없애기
-        END: 관리 모드 닫기
-    """.trimIndent()
+    /** 짧은 명령 목록 (설명서 [CommandGuide] 에서 만든다). */
+    val HELP: String get() = CommandGuide.helpText()
 
     fun handle(
         body: String,

@@ -175,6 +175,16 @@ class ParentScreensTest {
         org.junit.Assert.assertFalse(store.isConfigured)
     }
 
+    @Test fun commandGuide() {
+        configure()
+        val a = launch()
+        a.openGroups += listOf("규칙", "위험")
+        a.nav.push(a.advancedScreen())
+        a.nav.push(a.commandGuideScreen()); Shot.screen(a, "parent-41-command-guide")
+        a.commandDraft = "RULE ADD DEVICE 월-금 22:00-07:00"
+        a.nav.back(); a.nav.replace(a.advancedScreen()); Shot.screen(a, "parent-21-advanced")
+    }
+
     @Test fun receivedCodes() {
         configure()
         val codes = kidguard.core.MasterCodes.generate().first

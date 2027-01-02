@@ -1163,19 +1163,47 @@ class MainActivity : Activity() {
 
     // ================= 직접 명령 =================
 
+    /** 직접 명령 입력칸의 글 (설명 페이지에서 예시를 누르면 채워진다). */
+    internal var commandDraft = ""
+    /** 설명 페이지에서 펼친 묶음. */
+    internal val openGroups = mutableSetOf("인터넷")
+
     internal fun advancedScreen(): Screen = Screen("직접 명령 (고급)", autoRefresh = false) {
         addView(ui.notice("문자 명령을 직접 보냅니다. 'KG'와 코드는 앱이 붙입니다. 예: OPEN 10, RULES, HELP", Tone.NEUTRAL, "⌨️"))
-        val f = ui.field("명령", "HELP")
+        val f = ui.field("명령", "HELP", commandDraft)
         addView(f.view)
         addView(ui.button("보내기") {
-            val c = f.value.removePrefix("KG ").removePrefix("kg ")
+            val c = f.value.removePrefix("KG ").removePrefix("kg ").trim()
             if (c.isEmpty()) return@button
-            if (c.uppercase().startsWith("RELEASE")) {
-                Dialogs.confirm(this@MainActivity, "완전 해제", "자녀 폰의 모든 제한과 관리 권한을 지웁니다 (시험용). 자녀 폰에서 다시 등록해야 합니다.", "보내기") { send(c) }
+            commandDraft = c
+            val entry = kidguard.core.CommandGuide.entries.firstOrNull { it.examples.any { ex -> ex.equals(c, true) } && it.dangerous }
+            if (kidguard.core.CommandGuide.isDangerous(c)) {
+                Dialogs.confirm(this@MainActivity, "이 명령을 보낼까요?", "$c\n\n" + (entry?.note ?: kidguard.core.CommandGuide.entries.firstOrNull { it.format.startsWith(c.substringBefore(' ').uppercase()) }?.note ?: ""), "보내기") { send(c) }
             } else send(c)
         })
-        addView(ui.button("명령 목록 받기 (HELP)", ButtonStyle.SECONDARY) { send("HELP") })
-        addView(ui.button("자녀 폰 화면 끄기 (LOCK)", ButtonStyle.SECONDARY) { send("LOCK") })
+        addView(ui.button("📖 명령 설명 보기", ButtonStyle.SECONDARY) { commandDraft = f.value; nav.push(commandGuideScreen()) })
+        addView(ui.button("명령 목록 받기 (HELP)", ButtonStyle.TEXT) { send("HELP") })
+        addView(ui.button("자녀 폰 화면 끄기 (LOCK)", ButtonStyle.TEXT) { send("LOCK") })
+    }
+
+    /** 명령 설명: 묶음별 명령 형식, 뜻, 예시(누르면 입력칸에 채움), 주의점. */
+    internal fun commandGuideScreen(): Screen = Screen("명령 설명", "예시를 누르면 입력칸에 채워집니다", autoRefresh = false) {
+        addView(ui.notice("이 앱에서는 명령만 넣으면 됩니다. 'KG'와 OTP·비상 코드는 앱이 붙입니다. 예시를 누르면 직접 명령 입력칸에 채워지고, 바로 보내지는 않습니다.", Tone.INFO, "ℹ️"))
+        kidguard.core.CommandGuide.GROUPS.forEach { g ->
+            val open = g.title in openGroups
+            addView(ui.listCard(listOf(ui.row((if (open) "▾ " else "▸ ") + g.title, g.entries.joinToString(" · ") { e -> e.format.split(' ').takeWhile { w -> w.isNotEmpty() && w.all { it.isUpperCase() } }.take(2).joinToString(" ") }.take(70), "${g.entries.size}", null, Tone.INFO) {
+                if (open) openGroups -= g.title else openGroups += g.title; nav.refresh(force = true)
+            })).apply { (layoutParams as? LinearLayout.LayoutParams)?.topMargin = ui.dp(8) })
+            if (open) g.entries.forEach { e ->
+                addView(ui.card(12) {
+                    addView(ui.text(e.format + if (e.dangerous) "  ⚠️" else "", 15f, if (e.dangerous) Tone.DANGER.fg else Palette.TEXT, bold = true).apply { typeface = android.graphics.Typeface.MONOSPACE })
+                    addView(ui.body(e.meaning).apply { setPadding(0, ui.dp(4), 0, 0) })
+                    e.note?.let { addView(ui.caption(it).apply { setPadding(0, ui.dp(4), 0, 0) }) }
+                    addView(ui.chips(e.examples.map { ex -> ui.chip(ex, false) { commandDraft = ex; nav.back(); nav.replace(advancedScreen()); Dialogs.toast(this@MainActivity, "입력칸에 넣었습니다: $ex") } }).apply { setPadding(0, ui.dp(6), 0, 0) })
+                })
+            }
+        }
+        addView(ui.caption("보호자 앱 없이 다른 폰에서 보낼 때: 'KG 123456 명령' (OTP 6자리), 또는 'KG ABCDE-FGHJK 명령' (비상 코드). 자세한 것은 저장소의 docs/COMMANDS.md.").apply { setPadding(ui.dp(4), ui.dp(16), 0, 0) })
     }
 
     // ================= 보내기 =================

@@ -243,3 +243,35 @@ class OwnerVerdictTest {
         assertEquals(OwnerVerdict.Level.OK, OwnerVerdict.of(emptyList(), emptyList(), 1, true, true).level)
     }
 }
+
+class CommandGuideTest {
+    /** 파서(Command.parse)가 아는 첫 낱말 전부. 새 명령을 만들면 여기와 설명서에 함께 넣는다. */
+    private val parserVerbs = listOf("LOCK", "CLOSE", "SITES", "RING", "STATUS", "UPDATE", "RELEASE", "RULES", "OPEN", "BONUS", "PAUSE",
+        "ALLOW", "DENY", "REPORT", "RESUME", "RECOVER", "SUSPEND", "EXEMPTS", "APPLIST", "BLOCKED", "ACCOUNTS", "EXEMPT", "MASTER", "RULE",
+        "PARENTS", "PARENT")
+
+    @Test fun `every command is explained`() {
+        val formats = CommandGuide.entries.map { it.format.split(' ').first() }.toSet()
+        parserVerbs.forEach { v -> assertTrue(v in formats, "$v 설명 없음") }
+        CommandGuide.GATE_COMMANDS.forEach { assertTrue(it in formats) }
+    }
+
+    @Test fun `every example parses`() {
+        CommandGuide.entries.flatMap { it.examples }.filter { it !in CommandGuide.GATE_COMMANDS }.forEach { ex ->
+            kotlin.test.assertNotNull(Command.parse(ex.split(' ')), "예시가 해석되지 않음: $ex")
+        }
+    }
+
+    @Test fun `dangerous commands ask first`() {
+        assertTrue(CommandGuide.isDangerous("release") && CommandGuide.isDangerous("SUSPEND  ALL") && CommandGuide.isDangerous("MASTER OFF"))
+        assertTrue(!CommandGuide.isDangerous("SUSPEND 30") && !CommandGuide.isDangerous("OPEN 30"))
+        assertTrue(SmsGate.HELP.contains("[인터넷]"))
+    }
+
+    /** docs/COMMANDS.md 를 설명서에서 다시 만든다 (화면 그림처럼 테스트 때 갱신). */
+    @Test fun `write commands doc`() {
+        val f = java.io.File("../docs/COMMANDS.md")
+        if (f.parentFile.exists()) f.writeText(CommandGuide.markdown())
+        assertTrue(CommandGuide.markdown().contains("## 위험"))
+    }
+}
