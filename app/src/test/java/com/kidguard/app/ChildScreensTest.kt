@@ -174,6 +174,8 @@ class ChildScreensTest {
         shadowOf(dpm).setDeviceOwner(KidGuardAdminReceiver.component(ctx))
         QrSetup.onProvisioned(ctx)
         org.junit.Assert.assertTrue(store.continueSetup)
+        // 문자 권한은 관리 권한이 생기자마자 (여러 번 불러도 안전)
+        repeat(2) { org.junit.Assert.assertTrue(PolicyManager(ctx).grantRuntimePermissions().none { it.startsWith("✗") }) }
         // 기본 설정이 아직이면 지켜보고, 끝나면 연다
         android.provider.Settings.Secure.putInt(ctx.contentResolver, "user_setup_complete", 0)
         QrSetup.continueToKidGuard(ctx)

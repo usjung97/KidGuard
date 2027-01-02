@@ -38,6 +38,7 @@ object QrSetup {
         val store = Store.get(context)
         if (!store.isConfigured) store.continueSetup = true
         grantNotifications(context)
+        PolicyManager(context).grantRuntimePermissions()
     }
 
     private fun grantNotifications(context: Context) {

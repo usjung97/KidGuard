@@ -55,6 +55,28 @@ class PolicyManager(private val context: Context) {
     )
 
     /** 정책을 하나씩 적용하고 결과를 사람이 읽을 수 있게 돌려준다. */
+    /**
+     * 문자·전화 상태·알림 권한을 묻지 않고 준다 (Device Owner). 관리 권한이 생기는 즉시 부른다:
+     * 관리자 등록, QR 등록 완료, 앱 시작, 처음 설정 1단계. 처음 설정 2단계의 연결 시험이 문자로도 되게 하려면
+     * 4단계 '보호 시작'보다 먼저 있어야 한다. 여러 번 불러도 된다. 결과 줄(✓/✗)을 돌려준다.
+     */
+    fun grantRuntimePermissions(): List<String> {
+        if (!isDeviceOwner) return emptyList()
+        val perms = buildList {
+            add(Manifest.permission.RECEIVE_SMS)
+            add(Manifest.permission.SEND_SMS)
+            // 유심·번호가 바뀐 것을 알아채고 상태에 자기 번호를 싣는다 (SimWatch)
+            add(Manifest.permission.READ_PHONE_STATE)
+            add(Manifest.permission.READ_PHONE_NUMBERS)
+            if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        return perms.map { p ->
+            val label = "권한 자동 허용: ${p.substringAfterLast('.')}"
+            runCatching { dpm.setPermissionGrantState(admin, pkg, p, DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED) }
+                .fold({ if (it) "✓ $label" else "✗ $label: 거부됨" }, { "✗ $label: ${it.javaClass.simpleName} ${it.message}" })
+        }
+    }
+
     fun applyBaseline(): List<String> {
         if (!isDeviceOwner) return listOf(
             "✗ 관리 권한(Device Owner)이 없어 보호를 시작할 수 없습니다",
@@ -87,21 +109,7 @@ class PolicyManager(private val context: Context) {
             }
         }
 
-        val perms = buildList {
-            add(Manifest.permission.RECEIVE_SMS)
-            add(Manifest.permission.SEND_SMS)
-            // 유심·번호가 바뀐 것을 알아채고 상태에 자기 번호를 싣는다 (SimWatch)
-            add(Manifest.permission.READ_PHONE_STATE)
-            add(Manifest.permission.READ_PHONE_NUMBERS)
-            if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
-        }
-        perms.forEach { p ->
-            step("권한 자동 허용: ${p.substringAfterLast('.')}") {
-                check(dpm.setPermissionGrantState(admin, pkg, p, DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED)) {
-                    "거부됨"
-                }
-            }
-        }
+        log += grantRuntimePermissions()
         // 보호를 잠시 끈 동안 도는 "보호자 연결" 서비스를 알림·작업 관리자에서 멈추지 못하게 한다 (Android 11+)
         if (Build.VERSION.SDK_INT >= 30) step("KidGuard 중지 막기") { dpm.setUserControlDisabledPackages(admin, listOf(pkg)) }
 

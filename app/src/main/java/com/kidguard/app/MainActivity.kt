@@ -67,6 +67,8 @@ class MainActivity : Activity() {
         // 연결 키(QR)와 비상 코드가 화면에 나오므로 화면 캡처·최근 앱 미리보기를 막는다.
         window.setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE, android.view.WindowManager.LayoutParams.FLAG_SECURE)
         setContentView(nav.root)
+        // adb 등록 직후에도 문자 권한을 바로 갖게 (처음 설정 2단계의 연결 시험 전에)
+        if (policy.isDeviceOwner && PermissionHelp.smsMissing(this)) policy.grantRuntimePermissions()
         nav.setRoot(homeScreen())
     }
 
@@ -280,6 +282,9 @@ class MainActivity : Activity() {
 
     internal fun setupContacts(): Screen = Screen("처음 설정", autoRefresh = false) {
         addView(ui.steps(0, steps))
+        if (policy.isDeviceOwner) policy.grantRuntimePermissions()
+        if (PermissionHelp.smsMissing(this@MainActivity)) addView(PermissionHelp.card(ui, this@MainActivity,
+            "문자 권한이 없어 보호자 명령을 받을 수 없습니다. 허용한 뒤 다음으로 가세요 (관리 권한이 있으면 자동으로 허용됩니다).", REQ_SMS) { openExternal(it) })
         addView(ui.notice("보호자 휴대폰 번호를 넣어 주세요. 이 번호에서 온 문자로만 이 휴대폰을 제어할 수 있고, 매일 상태 보고도 이 번호로 갑니다.", Tone.INFO, "📞"))
         val f = ui.field("보호자 휴대폰 번호", "010-1234-5678", store.parentNumbers.joinToString(", "), InputType.TYPE_CLASS_PHONE,
             "보호자가 여러 명이면 쉼표(,)로 나눠 넣으세요.")
@@ -288,6 +293,10 @@ class MainActivity : Activity() {
             "보호자 앱과 Google OTP에서 이 이름으로 보입니다. 자녀가 여럿이면 꼭 넣어 주세요.")
         addView(name.view)
         addView(ui.button("다음") {
+            if (PermissionHelp.smsMissing(this@MainActivity)) {
+                Dialogs.info(this@MainActivity, "문자 권한이 필요합니다", "보호자 폰과 문자로 주고받으려면 문자 권한이 있어야 합니다. 위 안내의 '권한 요청'으로 허용해 주세요.")
+                PermissionHelp.request(this@MainActivity, REQ_SMS); return@button
+            }
             val numbers = parseNumbers(f.value) ?: return@button
             store.parentNumbers = numbers
             store.childName = name.value
@@ -328,6 +337,8 @@ class MainActivity : Activity() {
         addView(ui.button("연결 확인") {
             when (store.confirmPending(code.value)) {
                 Store.CodeResult.OK -> {
+                    Remote.wake(this@MainActivity) // 인터넷 명령을 바로 받기 시작 (연결 시험이 25초 안에 인터넷으로 되게)
+                    policy.grantRuntimePermissions() // 문자로 넘어가도 답장할 수 있게
                     if (first) {
                         guardianOpen = true; bumpGuardianTimer()
                         // 처음 설정 때는 항상 새 비상 코드를 만들어 보여 준다 (예전 코드는 무효)
@@ -355,6 +366,7 @@ class MainActivity : Activity() {
 
     internal fun setupMaster(): Screen = Screen("처음 설정", autoRefresh = false) {
         addView(ui.steps(2, steps))
+        addView(ui.notice("보호자 휴대폰과 연결되었습니다. 이제 보호자 앱에서 '연결 시험'을 해 보세요 (인터넷이 없으면 문자로 확인합니다).", Tone.SUCCESS, "📡"))
         addView(ui.notice("보호자 휴대폰을 잃어버리거나 쓸 수 없을 때 쓰는 1회용 비상 코드입니다. 지금만 보입니다. 종이에 적거나, 보호자 앱으로 받아 보호자의 메일·메모에 보관하세요.", Tone.WARNING, "🗝️"))
         addCodes(this)
         var written = false

@@ -60,8 +60,14 @@ object StatusReport {
             else @Suppress("DEPRECATION") SmsManager.getDefault()
             val tagged = Store.get(context).secret?.let { kidguard.core.SmsTag.append(it, text) }
             val body = if (tagged != null && (forceTag || sms.divideMessage(tagged).size == sms.divideMessage(text).size)) tagged else text
+            if (context.checkSelfPermission(android.Manifest.permission.SEND_SMS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                throw SecurityException("문자 권한 없음")
             sms.sendMultipartTextMessage(to, null, sms.divideMessage(body), null, null)
-        }.onFailure { Log.w("KidGuard", "sms send failed: $it") }
+        }.onFailure {
+            Log.w("KidGuard", "sms send failed: $it")
+            // 조용히 실패하지 않게 받은 명령 기록에 남긴다 (보호자 설정 → 받은 명령 기록)
+            runCatching { Store.get(context).addCommandLog(Store.CommandEntry(System.currentTimeMillis(), to, "(답장)", "답장 문자 보내기 실패: " + (it.message ?: it.javaClass.simpleName), false)) }
+        }
     }
 
     /** 다음 보고 시각에 알람을 건다. */

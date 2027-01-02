@@ -39,6 +39,15 @@ object Remote {
     private fun prefs(context: Context) =
         context.createDeviceProtectedStorageContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
+    private val lock = Any()
+
+    /** 연결 키가 막 저장됐을 때: 기다리던 루프를 깨우고, 필요하면 보호자 연결 서비스도 켠다. */
+    fun wake(context: Context) {
+        start(context)
+        synchronized(lock) { (lock as Object).notifyAll() }
+        RemoteService.update(context)
+    }
+
     /** 우편함 지켜보기를 시작한다 (이미 돌고 있으면 그대로). */
     @Synchronized fun start(context: Context) {
         if (!configured || thread?.isAlive == true) return
@@ -50,7 +59,8 @@ object Remote {
         var backoff = 5_000L
         while (true) {
             val secret = Store.get(context).secret
-            if (secret == null) { connected = false; Thread.sleep(60_000); continue }
+            // 연결 키가 생기면(처음 설정 2단계) [wake] 로 바로 깨운다. 그래도 5초마다 본다
+            if (secret == null) { connected = false; synchronized(lock) { (lock as Object).wait(5_000) }; continue }
             val client = RtdbClient(url)
             val box = "ch/${RemoteCrypto.channelId(secret)}/toKid"
             try {
