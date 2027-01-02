@@ -27,7 +27,11 @@ data class UpdateManifest(
     val parent: Asset,
     /** 자녀 폰 앱 서명 체크섬 ([ProvisioningQr.signatureChecksum] 형식). 예전 릴리스에는 없다. */
     val childSignature: String? = null,
+    /** 릴리스 서명 키: "fixed"(고정 키) 또는 "temporary"(임시 디버그 키, 릴리스마다 바뀜). 예전 릴리스에는 없다. */
+    val signing: String? = null,
 ) {
+    val temporaryKey get() = signing == "temporary"
+
     data class Asset(val file: String, val sha256: String)
 
     enum class App(val key: String) { CHILD("child"), PARENT("parent") }
@@ -44,6 +48,7 @@ data class UpdateManifest(
         "tag=$tag", "versionName=$versionName", "versionCode=$versionCode",
         "child.file=${child.file}", "child.sha256=${child.sha256}", "parent.file=${parent.file}", "parent.sha256=${parent.sha256}",
         childSignature?.let { "child.signature=$it" },
+        signing?.let { "signing=$it" },
     ).joinToString("\n")
 
     companion object {
@@ -72,7 +77,8 @@ data class UpdateManifest(
             val code = get("versionCode")?.toIntOrNull()?.takeIf { it > 0 } ?: return null
             // 선택 항목: 형식이 틀리면 없는 것으로 본다 (업데이트는 그대로 동작)
             val signature = get("child.signature")?.takeIf { ProvisioningQr.validChecksum(it) }
-            return UpdateManifest(tag, name, code, asset("child") ?: return null, asset("parent") ?: return null, signature)
+            val signing = get("signing")?.takeIf { it == "fixed" || it == "temporary" }
+            return UpdateManifest(tag, name, code, asset("child") ?: return null, asset("parent") ?: return null, signature, signing)
         }
 
         fun sha256Hex(bytes: ByteArray): String =

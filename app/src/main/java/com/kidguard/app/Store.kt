@@ -37,6 +37,11 @@ class Store private constructor(private val prefs: SharedPreferences) {
         get() = prefs.getString("own_number", "")!!
         set(v) = prefs.edit().putString("own_number", v.trim()).apply()
 
+    /** 처음 설정 3단계에서 비상 코드 다시 넣기를 건너뜀 → 첫 화면에 확인 안내. */
+    var masterUnverified: Boolean
+        get() = prefs.getBoolean("master_unverified", false)
+        set(v) = prefs.edit().putBoolean("master_unverified", v).apply()
+
     /** 처음 설정 진행 단계: -1 시작 전, 0~3 그 단계에서 멈춤, 4 끝남. 다시 열면 그 단계로 돌아간다. */
     var setupStep: Int
         get() = prefs.getInt("setup_step", -1)

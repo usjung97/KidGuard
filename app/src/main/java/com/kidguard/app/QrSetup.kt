@@ -139,6 +139,13 @@ class ProvisioningActivity : Activity() {
                 "3. KidGuard가 열리지 않으면 알림이나 앱 목록에서 KidGuard를 눌러 주세요.").apply { setPadding(0, ui.dp(6), 0, 0) })
         })
         addView(ui.notice("보호자 휴대폰(KidGuard 보호자 앱)을 옆에 준비해 주세요. 2단계에서 QR을 찍습니다.", Tone.INFO, "📱"))
+        addView(ui.card {
+            addView(ui.heading("기본 설정 중 주의"))
+            addView(ui.body("• Google 계정·삼성 계정 로그인은 '건너뛰기'. 계정은 처음 설정을 마친 뒤 보호자가 '계정 추가 허용'으로 넣습니다.\n" +
+                "• '이전 기기에서 데이터 가져오기'(스마트스위치, 백업 복원)는 '건너뛰기'. 관리 권한 폰에서는 쓸 수 없고 앱이 섞여 들어옵니다.\n" +
+                "• 이전 Google 계정 확인(초기화 보호, FRP) 화면이 나오면 이 폰에 마지막으로 로그인했던 Google 계정과 비밀번호가 필요합니다. 미리 준비해 두세요.\n" +
+                "• 화면 잠금(PIN·패턴)은 자녀가 쓸 것으로 정합니다. 보호자는 따로 기억해 두세요.").apply { setPadding(0, ui.dp(6), 0, 0) })
+        })
         addView(ui.button("계속") { done() })
     }
 

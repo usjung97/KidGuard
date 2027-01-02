@@ -60,6 +60,18 @@ class PolicyManager(private val context: Context) {
      * 관리자 등록, QR 등록 완료, 앱 시작, 처음 설정 1단계. 처음 설정 2단계의 연결 시험이 문자로도 되게 하려면
      * 4단계 '보호 시작'보다 먼저 있어야 한다. 여러 번 불러도 된다. 결과 줄(✓/✗)을 돌려준다.
      */
+    private fun forceAutoTime() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            dpm.setAutoTimeEnabled(admin, true)
+            dpm.setAutoTimeZoneEnabled(admin, true)
+        } else {
+            @Suppress("DEPRECATION") dpm.setAutoTimeRequired(admin, true)
+        }
+    }
+
+    /** 처음 설정 2단계: 6자리 코드는 시각으로 만들므로 연결 전에 자동 시간을 켠다. 실패해도 조용히 넘어간다. */
+    fun ensureAutoTime() { runCatching { forceAutoTime() } }
+
     fun grantRuntimePermissions(): List<String> {
         if (!isDeviceOwner) return emptyList()
         val perms = buildList {
@@ -100,14 +112,7 @@ class PolicyManager(private val context: Context) {
         retiredRestrictions.forEach { (key, label) -> step("제한 풀기: $label") { dpm.clearUserRestriction(admin, key) } }
         step("이 앱 삭제 차단") { dpm.setUninstallBlocked(admin, pkg, true) }
 
-        step("자동 시간/시간대 강제 (시계 조작 방지)") {
-            if (Build.VERSION.SDK_INT >= 30) {
-                dpm.setAutoTimeEnabled(admin, true)
-                dpm.setAutoTimeZoneEnabled(admin, true)
-            } else {
-                @Suppress("DEPRECATION") dpm.setAutoTimeRequired(admin, true)
-            }
-        }
+        step("자동 시간/시간대 강제 (시계 조작 방지)") { forceAutoTime() }
 
         log += grantRuntimePermissions()
         // 보호를 잠시 끈 동안 도는 "보호자 연결" 서비스를 알림·작업 관리자에서 멈추지 못하게 한다 (Android 11+)

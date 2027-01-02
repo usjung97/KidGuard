@@ -57,6 +57,10 @@ class ParentStore private constructor(
     var pendingSecret: ByteArray?
         get() = prefs.getString("pending_secret", null)?.let { Base32.decode(it) }?.takeIf { it.isNotEmpty() }
         set(v) = prefs.edit().putString("pending_secret", v?.let { Base32.encode(it) }).apply()
+    /** 찍은 연결 QR에 실려 온 보호자 번호: 자녀 폰 번호 칸에 보호자 번호를 넣는 실수를 막는다. */
+    var linkGuardians: List<String>
+        get() = prefs.getString("link_guardians", "")!!.split(',').filter { it.isNotBlank() }
+        set(v) = prefs.edit().putString("link_guardians", v.joinToString(",")).apply()
     /** 찍은 연결 QR (Google OTP 에 넘길 때 쓴다). */
     var linkUri: String?
         get() = prefs.getString("link_uri", null)

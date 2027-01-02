@@ -31,6 +31,14 @@ class UpdateManifestTest {
             UpdateManifest.latestUrl("me/KidGuard"))
     }
 
+    @Test fun `signing key kind`() {
+        assertNull(UpdateManifest.parse(text)!!.signing)
+        val t = UpdateManifest.parse(text + "\nsigning=temporary")!!
+        assertTrue(t.temporaryKey)
+        assertEquals(t, UpdateManifest.parse(t.toText()))
+        assertNull(UpdateManifest.parse(text + "\nsigning=weird")!!.signing)
+    }
+
     @Test fun `rejects bad or unsafe values`() {
         assertNull(UpdateManifest.parse(text.replace("versionCode=7", "versionCode=x")))
         assertNull(UpdateManifest.parse(text.replace("child.sha256=${sha.uppercase()}", "child.sha256=abc")))

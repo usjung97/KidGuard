@@ -66,6 +66,37 @@ class ChildScreensTest {
         a.nav.push(a.setupStart()); Shot.screen(a, "child-05-setup-4-start")
     }
 
+    /** 화면의 QR 이미지를 읽는다. */
+    private fun readQr(v: android.view.View): String? {
+        if (v is android.widget.ImageView) {
+            val b = (v.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap ?: return null
+            val px = IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }
+            val bin = com.google.zxing.BinaryBitmap(com.google.zxing.common.HybridBinarizer(com.google.zxing.RGBLuminanceSource(b.width, b.height, px)))
+            return runCatching { com.google.zxing.qrcode.QRCodeReader().decode(bin, mapOf(com.google.zxing.DecodeHintType.CHARACTER_SET to "UTF-8")).text }.getOrNull()
+        }
+        if (v is android.view.ViewGroup) for (i in 0 until v.childCount) readQr(v.getChildAt(i))?.let { return it }
+        return null
+    }
+
+    @Test fun registrationGuards() {
+        configure()
+        // 보호 시작 전: 빨간 카드와 상태, 비상 코드 확인 안내
+        store.setupStep = 3
+        store.masterUnverified = true
+        val a = launch()
+        org.junit.Assert.assertEquals("보호 시작 전", a.state().short)
+        Shot.screen(a, "child-43-home-before-start")
+        // 비상 코드 확인: 코드는 쓰이지 않는다
+        val (codes, book) = MasterCodes.generate(); store.master = book
+        org.junit.Assert.assertNotNull(MasterCodes.match(codes[2], store.master!!))
+        org.junit.Assert.assertEquals(8, store.master!!.remaining)
+        // 연결 QR에 보호자 번호가 실린다
+        store.pendingSecret = Totp.newSecret()
+        a.nav.push(a.setupLink(first = true))
+        val qr = readQr(a.window.decorView)!!
+        org.junit.Assert.assertEquals(listOf("01012345678"), kidguard.core.OtpLink.parse(qr)!!.guardians)
+    }
+
     @Test fun configuredScreens() {
         configure()
         val a = launch()

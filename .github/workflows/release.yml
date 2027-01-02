@@ -157,6 +157,7 @@ jobs:
             echo "parent.file=$PARENT"
             echo "parent.sha256=$(sha256sum "out/$PARENT" | cut -d' ' -f1)"
             echo "child.signature=$SIGNATURE"
+            echo "signing=$SIGNING"
           } > out/kidguard-version.properties
           cat out/kidguard-version.properties
           if [ "$SIGNING" = fixed ]; then

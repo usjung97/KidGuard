@@ -312,9 +312,24 @@ class ParentScreensTest {
         org.junit.Assert.assertTrue(qr.json.contains(releaseChecksum))
         org.junit.Assert.assertTrue(qr.checksumFromRelease)
 
+        a.apkCheckOverride = kidguard.core.SetupChecks.apkCheck(200, "application/vnd.android.package-archive", 9_400_000)
         a.nav.push(a.enrollQrScreen())
         Shot.screen(a, "parent-30-enroll-qr")
         org.junit.Assert.assertEquals(qr.json, readQr(a.window.decorView))
+
+        // 임시 키 릴리스이고 주소가 404면: 찍기 전에 경고
+        store.updateManifestText += "\nsigning=temporary"
+        a.apkCheckOverride = kidguard.core.SetupChecks.apkCheck(404, null, null)
+        a.nav.replace(a.enrollQrScreen())
+        Shot.screen(a, "parent-43-enroll-qr-warnings")
+    }
+
+    @Test fun childNumberIsNotGuardianNumber() {
+        val a = launch()
+        a.startLink()
+        a.saveScannedKey(kidguard.core.OtpLink.build(Totp.newSecret(), "첫째", null, listOf("010-1111-2222")), ask = false)
+        org.junit.Assert.assertEquals(listOf("01011112222"), store.linkGuardians)
+        org.junit.Assert.assertFalse(kidguard.core.SetupChecks.childNumber("010-1111-2222", store.linkGuardians).ok)
     }
 
     @Test fun enrollQrWithoutRepo() {

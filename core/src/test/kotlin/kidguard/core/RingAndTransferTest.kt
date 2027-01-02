@@ -292,3 +292,36 @@ class OtpLinkTest {
         assertNull(OtpLink.parse("https://x"))
     }
 }
+
+class SetupChecksTest {
+    @kotlin.test.Test fun guardianNumbers() {
+        kotlin.test.assertTrue(SetupChecks.guardianNumbers(listOf("010-1234-5678"), "010-9999-0000").let { it.ok && it.warnings.isEmpty() })
+        kotlin.test.assertFalse(SetupChecks.guardianNumbers(listOf("+82 10-9999-0000"), "01099990000").ok) // 자기 번호
+        kotlin.test.assertFalse(SetupChecks.guardianNumbers(listOf("010-1234-5678", "01012345678"), null).ok) // 중복
+        kotlin.test.assertFalse(SetupChecks.guardianNumbers(listOf("1234"), null).ok)
+        kotlin.test.assertFalse(SetupChecks.guardianNumbers(emptyList(), null).ok)
+        SetupChecks.guardianNumbers(listOf("02-1234-5678"), null).let { kotlin.test.assertTrue(it.ok); kotlin.test.assertEquals(1, it.warnings.size) } // 집 전화
+    }
+
+    @kotlin.test.Test fun childNumber() {
+        kotlin.test.assertFalse(SetupChecks.childNumber("010-1111-2222", listOf("01011112222")).ok)
+        kotlin.test.assertTrue(SetupChecks.childNumber("010-3333-4444", listOf("01011112222")).ok)
+        kotlin.test.assertFalse(SetupChecks.childNumber("010-33", emptyList()).ok)
+    }
+
+    @kotlin.test.Test fun apkCheck() {
+        kotlin.test.assertTrue(SetupChecks.apkCheck(200, "application/vnd.android.package-archive", 9_000_000).first)
+        kotlin.test.assertFalse(SetupChecks.apkCheck(404, null, null).first)
+        kotlin.test.assertFalse(SetupChecks.apkCheck(200, "text/html; charset=utf-8", 3000).first)
+        kotlin.test.assertFalse(SetupChecks.apkCheck(null, null, null).first)
+        kotlin.test.assertEquals(3L, SetupChecks.clockSkewMinutes(1_000_000, 1_000_000 + 3 * 60_000 + 5))
+    }
+
+    @kotlin.test.Test fun otpLinkGuardians() {
+        val s = Totp.newSecret()
+        val uri = OtpLink.build(s, "첫째", "010-2222-3333", listOf("010-1111-2222"))
+        val p = OtpLink.parse(uri)!!
+        kotlin.test.assertEquals(listOf("01011112222"), p.guardians)
+        kotlin.test.assertFalse(OtpLink.forAuthenticator(uri).contains("kg"))
+    }
+}

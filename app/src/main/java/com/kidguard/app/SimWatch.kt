@@ -18,6 +18,11 @@ import android.util.Log
 object SimWatch {
     private fun granted(context: Context, p: String) = context.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
 
+    /** 유심이 들어 있고 쓸 수 있는지 (권한 필요 없음). */
+    fun hasSim(context: Context): Boolean = runCatching {
+        context.getSystemService(TelephonyManager::class.java).simState == TelephonyManager.SIM_STATE_READY
+    }.getOrDefault(true)
+
     /** 이 폰의 번호. 읽을 수 없으면 null (권한 없음, 유심이 번호를 알려 주지 않음). */
     @SuppressLint("MissingPermission", "HardwareIds")
     fun ownNumber(context: Context): String? = runCatching {
