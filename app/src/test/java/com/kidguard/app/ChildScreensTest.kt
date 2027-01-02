@@ -97,6 +97,29 @@ class ChildScreensTest {
         org.junit.Assert.assertEquals(listOf("01012345678"), kidguard.core.OtpLink.parse(qr)!!.guardians)
     }
 
+    @Test fun protectionWaitsForParentControl() {
+        configure()
+        store.setupStep = 3
+        val a = launch()
+        store.resetLinkCheck()
+        a.nav.push(a.setupStart()); Shot.screen(a, "child-44-setup-4-waiting-for-parent")
+        org.junit.Assert.assertFalse(store.linkCheck.verified)
+        // 보호자 앱의 연결 시험: 인터넷으로 STATUS → 인터넷으로 답장 받음 → LINK OK NET
+        Commands.execute(context, kidguard.core.Command.Status, Remote.FROM) {}
+        Commands.execute(context, kidguard.core.Command.LinkOk(true), Remote.FROM) {}
+        store.linkCheck.let { org.junit.Assert.assertTrue(it.verified && it.netVerified && !it.smsVerified) }
+        a.nav.replace(a.setupStart()); Shot.screen(a, "child-45-setup-4-net-only")
+        // 문자로도 시험
+        Commands.execute(context, kidguard.core.Command.Status, "010-1234-5678") {}
+        Commands.execute(context, kidguard.core.Command.LinkOk(false), "010-1234-5678") {}
+        org.junit.Assert.assertTrue(store.linkCheck.smsVerified)
+        a.nav.replace(a.setupStart()); Shot.screen(a, "child-46-setup-4-control-ok")
+        // 새 키로 다시 연결하면 처음부터 다시 확인
+        store.pendingSecret = Totp.newSecret()
+        store.confirmPending(Totp.code(store.pendingSecret!!, System.currentTimeMillis() / 1000 / Totp.STEP_SECONDS))
+        org.junit.Assert.assertFalse(store.linkCheck.verified)
+    }
+
     @Test fun configuredScreens() {
         configure()
         val a = launch()

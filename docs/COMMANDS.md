@@ -79,6 +79,7 @@
 | `PARENT ADD 번호` | 보호자 번호 추가 (번호가 바뀌었을 때) | `PARENT ADD 010-1234-5678` |
 | `PARENT DEL 번호` | 보호자 번호 지우기 (마지막 하나는 못 지움) | `PARENT DEL 010-1234-5678` |
 | `PARENTS` | 보호자 번호 목록 | `PARENTS` |
+| `LINK OK SMS \| NET` | 연결 시험 성공 알림 (보호자 앱이 답장을 문자 / 인터넷으로 받음) (보호자 앱이 연결 시험 뒤 자동으로 보냅니다. 자녀 폰은 이것을 받아야 처음 설정의 '보호 시작'을 권합니다) | `LINK OK SMS` `LINK OK NET` |
 | `RECOVER \| RECOVER CANCEL` | 2시간 동안 자녀 폰 첫 화면에 '새 보호자 앱 연결' 열기 / 닫기 | `RECOVER` `RECOVER CANCEL` |
 
 ## 비상 코드

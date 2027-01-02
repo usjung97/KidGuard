@@ -82,6 +82,11 @@ sealed class Command(val verb: String) {
     data class ParentAdd(val number: String) : Command("PARENT ADD")
     data class ParentDel(val number: String) : Command("PARENT DEL")
     data object Parents : Command("PARENTS")
+    /**
+     * 연결 시험 성공 알림: 보호자 앱이 자녀 폰의 답장을 [replyNet] (true 인터넷 / false 문자)으로 받았다.
+     * 보호자 앱이 연결 시험 뒤 자동으로 보낸다. 자녀 폰은 명령·답장 양쪽이 확인된 뒤에 보호를 시작한다.
+     */
+    data class LinkOk(val replyNet: Boolean) : Command("LINK OK")
     /** n분 동안 계정 추가를 허용 (삼성페이용 삼성 계정 등록). 0 이면 바로 닫기. */
     data class Accounts(val minutes: Int) : Command("ACCOUNTS")
 
@@ -147,6 +152,11 @@ sealed class Command(val verb: String) {
                     else -> minutes(1..MAX_SUSPEND_MINUTES)?.let { Suspend(it) }
                 }
                 "PARENTS" -> noArg(Parents)
+                "LINK" -> when (args.map { it.uppercase() }) {
+                    listOf("OK", "NET") -> LinkOk(true)
+                    listOf("OK", "SMS") -> LinkOk(false)
+                    else -> null
+                }
                 "PARENT" -> {
                     val n = args.getOrNull(1)?.takeIf { args.size == 2 && PhoneNumbers.normalize(it).length in 9..13 }
                     when (args.firstOrNull()?.uppercase()) {

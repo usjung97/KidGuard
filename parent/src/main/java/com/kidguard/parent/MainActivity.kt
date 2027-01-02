@@ -833,12 +833,29 @@ class MainActivity : Activity() {
     // ================= 연결 시험 =================
 
     internal var testStartedAt = 0L
+    /** 이번 시험을 문자로만 (인터넷으로 성공한 뒤 '문자로도 시험'). */
+    internal var testSms = false
+    /** LINK OK 를 보낸 시험 (시험마다 한 번). */
+    private var linkOkSentFor = 0L
 
     /** 상태 확인 문자를 보내고 연결 시험 화면을 연다. */
-    private fun startConnectionTest() {
-        testStartedAt = System.currentTimeMillis()
-        send("STATUS")
+    private fun startConnectionTest(sms: Boolean = false) {
+        testStartedAt = System.currentTimeMillis(); testSms = sms
+        if (sms) {
+            if (checkSelfPermission(Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) { askSmsPermission(); return }
+            Link.send(this, "STATUS", forceSms = true)
+        } else send("STATUS")
         nav.push(connectionTestScreen())
+    }
+
+    /**
+     * 연결 시험 성공: 자녀 폰에 "답장을 받았다"고 알린다 (LINK OK). 자녀 폰은 명령과 답장이 모두 확인된 뒤에
+     * 처음 설정의 '보호 시작'을 권한다. 답장이 온 길(문자·인터넷)을 함께 알린다.
+     */
+    private fun confirmLinkToChild(replyNet: Boolean) {
+        if (linkOkSentFor == testStartedAt) return
+        linkOkSentFor = testStartedAt
+        Link.send(this, "LINK OK " + if (replyNet) "NET" else "SMS", forceSms = testSms)
     }
 
     internal fun connectionTestScreen(): Screen = Screen(TEST_TITLE) {
@@ -848,8 +865,15 @@ class MainActivity : Activity() {
         val mismatches = replies.count { it.text.contains("코드가 맞지 않습니다") }
         when {
             testStartedAt > 0 && store.lastStatusAt >= testStartedAt -> {
-                addView(ui.hero("연결 성공", "자녀 폰과 문자가 오갑니다", Tone.SUCCESS, "✅"))
+                val net = (replies.lastOrNull { it.text.contains("STATUS") } ?: replies.lastOrNull())?.net == true
+                confirmLinkToChild(net)
+                addView(ui.hero("연결 성공", if (net) "자녀 폰과 인터넷으로 오갑니다" else "자녀 폰과 문자로 오갑니다", Tone.SUCCESS, "✅"))
                 addView(ui.notice(ReplyParser.describeReply(store.lastStatusText), Tone.NEUTRAL, "📱"))
+                addView(ui.notice("자녀 폰에 '제어 확인됨'을 알렸습니다. 처음 설정 중이면 자녀 폰 4단계의 '보호자 폰 제어'가 ✓로 바뀌고 '보호 시작'을 누를 수 있습니다.", Tone.INFO, "📡"))
+                if (net) {
+                    addView(ui.notice("인터넷이 없을 때를 위해 문자로도 확인해 두세요. 문자 요금이 들 수 있습니다.", Tone.NEUTRAL, "✉️"))
+                    addView(ui.button("문자로도 시험", ButtonStyle.SECONDARY) { nav.back(); startConnectionTest(sms = true) })
+                }
                 addView(ui.button("첫 화면으로") { nav.home() })
             }
             replies.any { it.text.contains("여러 번 틀려") } -> {

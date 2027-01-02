@@ -24,6 +24,7 @@ object Commands {
     fun execute(context: Context, command: Command, from: String, reply: (String) -> Unit): String {
         val store = Store.get(context)
         val policy = PolicyManager(context)
+        store.noteLinkCommand(net = from == Remote.FROM) // 이 길로 보호자 명령이 닿는다
         return when (command) {
             Command.Lock -> { policy.lockNow(); "화면 잠금" }
             is Command.OpenInternet -> { InternetGate.open(context, command.minutes); "OK ${command.minutes}분" }
@@ -61,6 +62,12 @@ object Commands {
             }
             is Command.ExemptDel -> { Apps.setExempt(context, store.exemptApps - command.pkg); "필터 다시 적용: ${command.pkg}" }
             Command.Exempts -> Apps.exemptText(context)
+            is Command.LinkOk -> {
+                store.noteLinkReply(net = command.replyNet)
+                val c = store.linkCheck
+                "제어 확인됨 (명령: ${listOfNotNull("문자".takeIf { c.cmdSms }, "인터넷".takeIf { c.cmdNet }).joinToString("·")}, " +
+                    "답장: ${listOfNotNull("문자".takeIf { c.replySms }, "인터넷".takeIf { c.replyNet }).joinToString("·")})"
+            }
             Command.Parents -> "보호자 번호: " + store.parentNumbers.joinToString(", ") { kidguard.core.PhoneNumbers.format(it) }.ifEmpty { "없음" }
             is Command.ParentAdd -> {
                 if (store.parentNumbers.none { kidguard.core.PhoneNumbers.same(it, command.number) }) store.parentNumbers = store.parentNumbers + command.number

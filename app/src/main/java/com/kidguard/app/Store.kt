@@ -161,8 +161,28 @@ class Store private constructor(private val prefs: SharedPreferences) {
         secret = key
         pendingSecret = null
         session = s.copy(sender = null, untilMs = 0, viaMaster = false, lastUsedStep = step, failures = 0) // 새 키: 관리 모드는 닫고 이 코드는 사용 처리
+        resetLinkCheck() // 새 키로는 아직 제어가 확인되지 않았다
         return CodeResult.OK
     }
+
+    /**
+     * 보호자 폰 제어 확인: 이 연결 키로 보호자 명령을 받았는지(문자·인터넷), 보호자 앱이 답장을 받았는지(LINK OK).
+     * 처음 설정의 '보호 시작'은 양쪽이 확인된 뒤에 권한다.
+     */
+    data class LinkCheck(val cmdSms: Boolean, val cmdNet: Boolean, val replySms: Boolean, val replyNet: Boolean) {
+        /** 명령과 답장이 한 번이라도 오갔다 (LINK OK 를 받았다는 것 자체가 명령이 닿았다는 뜻). */
+        val verified get() = replySms || replyNet
+        /** 인터넷이 없을 때도 되는지: 문자로 명령을 받고 문자 답장이 보호자 앱에 닿았다. */
+        val smsVerified get() = cmdSms && replySms
+        val netVerified get() = cmdNet && replyNet
+    }
+
+    val linkCheck: LinkCheck get() = LinkCheck(prefs.getBoolean("lc_cmd_sms", false), prefs.getBoolean("lc_cmd_net", false),
+        prefs.getBoolean("lc_reply_sms", false), prefs.getBoolean("lc_reply_net", false))
+
+    fun noteLinkCommand(net: Boolean) { prefs.edit().putBoolean(if (net) "lc_cmd_net" else "lc_cmd_sms", true).apply() }
+    fun noteLinkReply(net: Boolean) { prefs.edit().putBoolean(if (net) "lc_reply_net" else "lc_reply_sms", true).apply() }
+    fun resetLinkCheck() { prefs.edit().remove("lc_cmd_sms").remove("lc_cmd_net").remove("lc_reply_sms").remove("lc_reply_net").apply() }
 
     /** VPN 필터에서 뺄 앱 (금융 앱, 삼성페이 등). */
     var exemptApps: Set<String>

@@ -325,3 +325,12 @@ class SetupChecksTest {
         kotlin.test.assertFalse(OtpLink.forAuthenticator(uri).contains("kg"))
     }
 }
+
+class LinkOkTest {
+    @kotlin.test.Test fun parses() {
+        kotlin.test.assertEquals(Command.LinkOk(true), Command.parse(listOf("LINK", "OK", "NET")))
+        kotlin.test.assertEquals(Command.LinkOk(false), Command.parse(listOf("link", "ok", "sms")))
+        kotlin.test.assertNull(Command.parse(listOf("LINK", "OK")))
+        kotlin.test.assertNull(Command.parse(listOf("LINK")))
+    }
+}

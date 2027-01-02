@@ -482,6 +482,8 @@ class MainActivity : Activity() {
         addView(ui.steps(3, steps))
         store.setupStep = maxOf(store.setupStep, 3)
         addView(ui.button("연결만 다시 하기 (2단계로, 관리 권한은 그대로)", ButtonStyle.TEXT) { relinkDuringSetup() })
+        val link = store.linkCheck
+        addView(linkCheckCard(link))
         addView(ui.notice("아래 항목을 확인한 뒤 '보호 시작'을 누르세요. 결과가 팝업으로 나옵니다.", Tone.INFO, "✅"))
         val usage = UsageReader.hasAccess(this@MainActivity)
         val owner = policy.isDeviceOwner
@@ -500,11 +502,46 @@ class MainActivity : Activity() {
             batteryRow(),
         )))
         addView(ui.button("보호 시작") {
+            when {
+                !link.verified -> Dialogs.confirm(this@MainActivity, "보호자 폰 제어를 먼저 확인하세요",
+                    "보호자 앱이 이 폰을 제어할 수 있는지 아직 확인되지 않았습니다. 확인 없이 시작했다가 연결이 잘못돼 있으면, 비상 코드 없이는 보호를 풀거나 바꿀 수 없습니다.\n\n" +
+                        "보호자 앱 '연결 시험'을 하면 이 화면의 '보호자 폰 제어'가 ✓로 바뀝니다.", "확인 없이 시작") { startProtection() }
+                !link.smsVerified -> Dialogs.confirm(this@MainActivity, "문자 제어가 확인되지 않았습니다",
+                    "인터넷으로는 제어됩니다. 하지만 문자로는 아직 확인되지 않아, 이 폰이 인터넷에 연결되지 않았을 때는 보호자 명령이 닿지 않을 수 있습니다.\n\n" +
+                        "보호자 앱 연결 시험 결과 화면의 '문자로도 시험'으로 확인할 수 있습니다.", "그래도 시작") { startProtection() }
+                else -> startProtection()
+            }
+        }.apply { alpha = if (link.verified) 1f else 0.5f })
+        if (!link.verified) addView(ui.caption("보호자 폰 제어가 확인되면 '보호 시작'이 켜집니다.").apply { gravity = Gravity.CENTER; setPadding(0, ui.dp(8), 0, 0) })
+    }
+
+    private fun startProtection() {
+        run {
             val log = policy.applyBaseline()
             Dialogs.result(this@MainActivity, "보호 시작", log)
             // 관리 권한이 없으면 보통 계정이 남아 등록 명령이 실패한 것: 등록 전 점검으로 안내
             if (log.none { it.startsWith("✗ 관리 권한") }) { store.setupStep = 4; nav.home() } else nav.push(ownerGuideScreen())
-        })
+        }
+    }
+
+    /** 보호자 폰 제어 확인 (처음 설정 4단계): 명령이 닿는 길과 답장이 닿는 길. */
+    private fun linkCheckCard(c: Store.LinkCheck): android.view.View {
+        fun mark(ok: Boolean) = if (ok) "✓" else "–"
+        val tone = when { c.smsVerified -> Tone.SUCCESS; c.verified -> Tone.WARNING; else -> Tone.DANGER }
+        return ui.card {
+            background = ui.rounded(tone.bg, 16)
+            addView(ui.text(when {
+                c.smsVerified && c.netVerified -> "📡  보호자 폰 제어 확인됨 (문자·인터넷)"
+                c.smsVerified -> "📡  보호자 폰 제어 확인됨 (문자)"
+                c.verified -> "📡  인터넷으로만 확인됨 · 문자는 아직"
+                c.cmdSms || c.cmdNet -> "📡  명령은 받았습니다 · 보호자 앱의 결과를 기다리는 중"
+                else -> "📡  보호자 폰 제어를 확인해 주세요"
+            }, 17f, tone.fg, bold = true))
+            addView(ui.body(if (c.verified) "보호자 앱이 보낸 명령이 이 폰에 닿고, 이 폰의 답장이 보호자 앱에 닿는 것을 확인했습니다."
+                else "보호자 앱 → 연결 시험하기를 눌러 주세요. 명령과 답장이 모두 오간 것을 확인한 뒤에 보호를 시작합니다. 이 화면은 결과가 오면 저절로 바뀝니다.").apply { setPadding(0, ui.dp(6), 0, ui.dp(6)) })
+            addView(ui.fact("명령 받음", "문자 ${mark(c.cmdSms)}   인터넷 ${mark(c.cmdNet)}"))
+            addView(ui.fact("답장 닿음", "문자 ${mark(c.replySms)}   인터넷 ${mark(c.replyNet)}"))
+        }
     }
 
     /** 배터리 최적화 제외: 잠든 동안에도 보호자 명령·잠금 해제 알람이 늦지 않게. */
