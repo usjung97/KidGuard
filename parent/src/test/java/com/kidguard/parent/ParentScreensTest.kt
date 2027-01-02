@@ -90,6 +90,34 @@ class ParentScreensTest {
         a.nav.refresh(force = true); Shot.screen(a, "parent-33-suspend-on")
     }
 
+    @Test fun twoKids() {
+        configure() // 예전 버전(한 명)과 같은 저장소 = 첫 자녀
+        val first = Kids.current(app)
+        org.junit.Assert.assertEquals(Kids.FIRST, first)
+        store.kidName = "첫째"
+        val second = Kids.add(app)
+        val s2 = ParentStore.forKid(app, second)
+        s2.kidName = "둘째"; s2.kidNumber = "010-5555-6666"; s2.secret = Totp.newSecret()
+        s2.lastStatusText = "[KidGuard] 폰시각 ${java.text.SimpleDateFormat("HH:mm").format(java.util.Date())} | DO=예 | VPN=꺼짐 | 일시해제 다시 켤 때까지"; s2.lastStatusAt = System.currentTimeMillis()
+        // 각자 따로 저장: 첫째의 기록·번호는 그대로
+        org.junit.Assert.assertEquals("010-9876-5432", ParentStore.forKid(app, first).kidNumber)
+        org.junit.Assert.assertTrue(s2.log().isEmpty())
+        // 문자·인터넷 답장은 그 자녀에게 들어간다
+        Link.onReply(app, "[KidGuard] OPEN: OK 15분", kidId = first)
+        org.junit.Assert.assertTrue(ParentStore.forKid(app, first).log().last().text.contains("OK 15분"))
+        org.junit.Assert.assertTrue(s2.log().isEmpty())
+        org.junit.Assert.assertEquals(second, kidguard.core.KidDirectory.bySender(Kids.directory(app), "01055556666")?.id)
+        val a = launch()
+        Shot.screen(a, "parent-34-home-two-kids")
+        Kids.select(app, first)
+        a.nav.setRoot(a.homeScreen()); Shot.screen(a, "parent-35-home-two-kids-first")
+        a.nav.push(a.connectionScreen()); Shot.screen(a, "parent-36-connection-kids")
+        // 자녀 지우기: 남은 자녀로 돌아간다
+        Kids.remove(app, second)
+        org.junit.Assert.assertEquals(listOf(Kids.FIRST), Kids.ids(app))
+        org.junit.Assert.assertEquals("첫째", store.kidName)
+    }
+
     @Test fun receivedCodes() {
         configure()
         val codes = kidguard.core.MasterCodes.generate().first

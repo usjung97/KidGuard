@@ -294,9 +294,13 @@ class MainActivity : Activity() {
         val f = ui.field("보호자 휴대폰 번호", "010-1234-5678", store.parentNumbers.joinToString(", "), InputType.TYPE_CLASS_PHONE,
             "보호자가 여러 명이면 쉼표(,)로 나눠 넣으세요.")
         addView(f.view)
+        val name = ui.field("자녀 이름 (선택)", "예: 첫째", store.childName, InputType.TYPE_CLASS_TEXT,
+            "보호자 앱과 Google OTP에서 이 이름으로 보입니다. 자녀가 여럿이면 꼭 넣어 주세요.")
+        addView(name.view)
         addView(ui.button("다음") {
             val numbers = parseNumbers(f.value) ?: return@button
             store.parentNumbers = numbers
+            store.childName = name.value
             if (store.pendingSecret == null) store.pendingSecret = Totp.newSecret()
             nav.push(setupLink(first = true))
         })
@@ -320,7 +324,7 @@ class MainActivity : Activity() {
         addView(ui.notice("보호자 휴대폰의 'KidGuard 보호자' 앱에서 'QR 찍기'를 눌러 아래 QR을 찍으세요. (휴대폰 기본 카메라로 찍어 그 앱으로 열어도 됩니다)", Tone.INFO, "📷"))
         addView(ui.card {
             gravity = Gravity.CENTER_HORIZONTAL
-            addView(ImageView(this@MainActivity).apply { setImageBitmap(qr(Totp.uri(secret, "자녀 폰"), 640)); adjustViewBounds = true },
+            addView(ImageView(this@MainActivity).apply { setImageBitmap(qr(Totp.uri(secret, store.childName.ifBlank { kidguard.core.KidDirectory.DEFAULT_NAME }), 640)); adjustViewBounds = true },
                 LinearLayout.LayoutParams(ui.dp(240), ui.dp(240)))
             addView(ui.caption("QR이 안 되면 보호자 앱 '연결 설정'에 이 키를 직접 넣으세요").apply { gravity = Gravity.CENTER; setPadding(0, ui.dp(8), 0, ui.dp(4)) })
             val groups = Base32.encode(secret).chunked(4)
@@ -624,7 +628,7 @@ class MainActivity : Activity() {
         addView(ui.notice("이 QR을 가진 사람은 이 휴대폰을 제어할 수 있습니다. 자녀가 보지 않을 때 여세요. 2분 뒤 자동으로 닫힙니다.", Tone.DANGER, "⚠️"))
         addView(ui.card {
             gravity = Gravity.CENTER_HORIZONTAL
-            addView(ImageView(this@MainActivity).apply { setImageBitmap(qr(Totp.uri(secret, "자녀 폰"), 640)); adjustViewBounds = true },
+            addView(ImageView(this@MainActivity).apply { setImageBitmap(qr(Totp.uri(secret, store.childName.ifBlank { kidguard.core.KidDirectory.DEFAULT_NAME }), 640)); adjustViewBounds = true },
                 LinearLayout.LayoutParams(ui.dp(240), ui.dp(240)))
             addView(ui.caption("새 보호자 폰의 KidGuard 보호자 앱 → 연결 시작(또는 연결 설정 → 연결 다시 하기) → QR 찍기").apply {
                 gravity = Gravity.CENTER; setPadding(0, ui.dp(8), 0, 0)

@@ -43,7 +43,8 @@ import java.util.Locale
  * 버튼을 누르면 OTP 코드를 붙인 명령 문자를 자녀 폰으로 보내고, 답장을 받아 화면을 갱신한다.
  */
 class MainActivity : Activity() {
-    private lateinit var store: ParentStore
+    /** 지금 고른 자녀의 저장소 (자녀를 바꾸면 따라 바뀐다). */
+    private val store: ParentStore get() = ParentStore.get(this)
     private lateinit var ui: Ui
     internal lateinit var nav: Navigator
     private val handler = Handler(Looper.getMainLooper())
@@ -55,7 +56,6 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        store = ParentStore.get(this)
         ui = Ui(this)
         nav = Navigator(this, ui)
         // 확인 코드가 화면에 나오므로 화면 캡처·최근 앱 미리보기를 막는다.
@@ -136,6 +136,7 @@ class MainActivity : Activity() {
 
     internal fun homeScreen(): Screen = Screen("KidGuard 보호자", "자녀 폰 관리") {
         codeView = null
+        addKidSwitcher(this)
         if (PermissionHelp.smsMissing(this@MainActivity)) addView(PermissionHelp.card(ui, this@MainActivity,
             "자녀 폰으로 명령 문자를 보내고 답장을 읽으려면 필요합니다.", REQ_SMS))
         if (parentUpdateAvailable()) addView(ui.card(12) {
@@ -286,7 +287,14 @@ class MainActivity : Activity() {
             addView(ui.fact("자녀 폰 버전", store.kidVersion ?: "알 수 없음"))
             addView(ui.body("자녀 폰이 직접 새 버전을 받아 확인 창 없이 설치합니다. 자녀 폰이 Wi-Fi나 데이터에 연결돼 있어야 하고, 끝나면 '업데이트 완료' 문자가 옵니다. 설정은 그대로 남습니다.").apply { setPadding(0, ui.dp(8), 0, ui.dp(4)) })
             if (store.kidVersion == null) addView(ui.caption("버전은 '지금 상태 확인'을 하면 보입니다 (0.4 이전 버전은 표시되지 않음).").apply { setPadding(0, 0, 0, ui.dp(4)) })
-            addView(ui.button("자녀 폰 업데이트", ButtonStyle.SECONDARY) {
+            val kids = Kids.configured(this@MainActivity)
+            if (kids.size > 1) addView(ui.button("모든 자녀 폰 업데이트 (${kids.size}대)", ButtonStyle.SECONDARY) {
+                Dialogs.confirm(this@MainActivity, "모든 자녀 폰 업데이트", kids.joinToString(", ") { it.kidName } + "에 새 버전을 받아 설치하라는 명령을 보냅니다.", "보내기") {
+                    kids.forEach { Link.send(this@MainActivity, "UPDATE", kidId = it.kidId) }
+                    Dialogs.toast(this@MainActivity, "${kids.size}대에 보냈습니다"); nav.refresh()
+                }
+            })
+            addView(ui.button(if (kids.size > 1) "${store.kidName} 업데이트" else "자녀 폰 업데이트", ButtonStyle.SECONDARY) {
                 Dialogs.confirm(this@MainActivity, "자녀 폰 업데이트", "자녀 폰에 새 버전을 받아 설치하라는 문자를 보냅니다. 설치하는 동안 자녀 폰의 KidGuard가 잠시 다시 시작됩니다.", "보내기") { send("UPDATE") }
             })
         })
@@ -396,6 +404,40 @@ class MainActivity : Activity() {
 
     private data class Quad(val first: String, val second: String, val third: Tone, val fourth: String)
 
+    /** 자녀가 둘 이상이면 맨 위에 자녀 고르기 (이름과 한눈 요약). */
+    private fun addKidSwitcher(target: LinearLayout) {
+        val kids = Kids.all(this)
+        if (kids.size < 2) return
+        val cur = Kids.current(this)
+        target.addView(ui.chips(kids.map { k ->
+            ui.chip("${kidSummaryEmoji(k)} ${k.kidName}", k.kidId == cur) {
+                Kids.select(this, k.kidId); Kids.dropEmpty(this); nav.setRoot(homeScreen())
+            }
+        } + ui.chip("＋ 자녀 폰 추가", false) { addKid() }).apply { setPadding(0, 0, 0, ui.dp(6)) })
+    }
+
+    /** 자녀 고르기 칩의 한눈 요약. */
+    private fun kidSummaryEmoji(k: ParentStore): String {
+        val s = k.lastStatus
+        return when {
+            !k.isConfigured -> "⚪"
+            k.awaiting != null -> "⏳"
+            s == null -> "📱"
+            System.currentTimeMillis() - k.lastStatusAt > 26 * 3_600_000L -> "❗"
+            s.deviceOwner == false -> "⚠️"
+            s.suspended != null || (k.protectionAt > k.lastStatusAt && k.protectionUntil != 0L && (k.protectionUntil < 0 || k.protectionUntil > System.currentTimeMillis())) -> "⏸️"
+            else -> "🛡️"
+        }
+    }
+
+    /** 자녀 폰 하나를 더 등록한다: 새 자녀를 만들고 지금의 연결 순서를 그대로 밟는다. */
+    internal fun addKid() {
+        Kids.dropEmpty(this)
+        Kids.add(this)
+        nav.setRoot(homeScreen())
+        nav.push(onboardNumber())
+    }
+
     /** 첫 화면: 지금 제어하는 자녀 폰의 이름과 번호. 누르면 전화 걸기·번호 바꾸기. */
     private fun kidNumberRow() = ui.listCard(listOf(
         ui.row(store.kidName, kidguard.core.PhoneNumbers.format(store.kidNumber), "전화 · 바꾸기", "📱", Tone.INFO, Palette.PRIMARY) {
@@ -463,8 +505,15 @@ class MainActivity : Activity() {
         addView(ui.notice("자녀 폰의 전화번호를 넣어 주세요. 이 번호로 명령 문자를 보내고, 이 번호에서 온 답장만 읽습니다.", Tone.INFO, "📞"))
         val f = ui.field("자녀 폰 번호", "010-1234-5678", store.kidNumber, InputType.TYPE_CLASS_PHONE)
         addView(f.view)
+        val name = ui.field("자녀 이름 (선택)", "예: 첫째", if (store.kidName == kidguard.core.KidDirectory.DEFAULT_NAME) "" else store.kidName, InputType.TYPE_CLASS_TEXT,
+            "자녀 폰이 여러 대일 때 구분합니다. 비워 두면 자녀 폰 QR에 적힌 이름을 씁니다.")
+        addView(name.view)
         addView(ui.button("다음") {
             if (f.value.count { it.isDigit() } < 10) { Dialogs.info(this@MainActivity, "번호를 확인해 주세요", "휴대폰 번호를 10자리 이상 넣어 주세요."); return@button }
+            Kids.all(this@MainActivity).firstOrNull { it.kidId != store.kidId && kidguard.core.PhoneNumbers.same(it.kidNumber, f.value) }?.let {
+                Dialogs.info(this@MainActivity, "이미 등록된 번호입니다", "'${it.kidName}'이(가) 이 번호를 쓰고 있습니다. 다른 자녀 폰의 번호를 넣어 주세요."); return@button
+            }
+            if (name.value.isNotBlank()) store.kidName = name.value
             store.kidNumber = f.value
             nav.push(onboardKey())
         })
@@ -545,7 +594,11 @@ class MainActivity : Activity() {
         val uri = runCatching { Uri.parse(text) }.getOrNull()
         val secret = uri?.takeIf { it.scheme == "otpauth" }?.getQueryParameter("secret")?.let { Base32.decode(it) }?.takeIf { it.size >= 10 }
             ?: return Dialogs.info(this, "KidGuard QR이 아닙니다", "자녀 폰 KidGuard의 '보호자 휴대폰 연결' 화면에 나온 QR을 찍어 주세요.")
+        Kids.all(this).firstOrNull { it.kidId != store.kidId && it.secret?.contentEquals(secret) == true }?.let {
+            return Dialogs.info(this, "이미 등록된 자녀 폰입니다", "이 QR은 '${it.kidName}'의 연결 키입니다. 새 자녀 폰을 추가하려면 그 자녀 폰의 QR을 찍어 주세요.")
+        }
         val save = {
+            kidguard.core.KidDirectory.nameFromOtpUri(text)?.let { if (store.kidName == kidguard.core.KidDirectory.DEFAULT_NAME) store.kidName = it }
             store.secret = secret
             store.link = ParentLink.State()
             nav.setRoot(homeScreen())
@@ -933,6 +986,11 @@ class MainActivity : Activity() {
 
     internal fun connectionScreen(): Screen = Screen("연결 설정") {
         addView(ui.listCard(listOf(
+            ui.row("자녀 이름", "자녀 폰이 여러 대일 때 구분", store.kidName, "🧒", Tone.INFO, Palette.PRIMARY) {
+                Dialogs.input(this@MainActivity, "자녀 이름", null, "예: 첫째", store.kidName, InputType.TYPE_CLASS_TEXT, "저장") { v ->
+                    if (v.isNotBlank()) { store.kidName = v; nav.refresh(force = true) }
+                }
+            },
             ui.row("자녀 폰 번호", kidguard.core.PhoneNumbers.format(store.kidNumber), "바꾸기", "📞", Tone.INFO, Palette.PRIMARY) { editKidNumber() },
             ui.row("인터넷 제어", if (ParentRemote.configured) "인터넷으로 먼저 보내고, 답이 없으면 문자로" else "이 빌드에는 인터넷 제어 주소가 없습니다",
                 ParentRemote.stateText(this@MainActivity), "🌐", if (ParentRemote.enabled(this@MainActivity)) Tone.INFO else Tone.NEUTRAL) {
@@ -951,6 +1009,15 @@ class MainActivity : Activity() {
                     store.secret = null; store.link = ParentLink.State(); nav.push(onboardKey())
                 }
             },
+        )))
+        addView(ui.sectionLabel("자녀 폰 여러 대"))
+        addView(ui.listCard(listOfNotNull(
+            ui.row("자녀 폰 추가", "다른 자녀 폰도 이 앱으로 관리 (${Kids.ids(this@MainActivity).size}대 등록됨)", null, "➕") { addKid() },
+            if (Kids.ids(this@MainActivity).size > 1) ui.row("이 자녀 폰 지우기", "${store.kidName}의 연결과 기록을 이 앱에서 지웁니다", null, "🗑️", Tone.DANGER) {
+                Dialogs.confirm(this@MainActivity, "${store.kidName} 지우기", "이 앱에서 ${store.kidName}의 연결 키, 번호, 기록을 지웁니다. 자녀 폰의 보호는 그대로이고, 다시 추가하려면 자녀 폰의 QR을 다시 찍어야 합니다.", "지우기") {
+                    Kids.remove(this@MainActivity, store.kidId); nav.setRoot(homeScreen())
+                }
+            } else null,
         )))
         addView(ui.notice("이 앱은 자녀 폰의 열쇠입니다. 이 휴대폰의 화면 잠금을 꼭 켜 두세요. 휴대폰을 잃어버리면 새 폰의 Google OTP(같은 Google 계정)로 자녀 폰의 보호자 설정을 열어 '보호자 앱 다시 연결 (새 키)'을 하세요.", Tone.NEUTRAL, "🔐"))
     }

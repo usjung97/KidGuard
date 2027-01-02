@@ -27,6 +27,11 @@ class Store private constructor(private val prefs: SharedPreferences) {
         get() = prefs.getString(K_SECRET, null)?.let { Base32.decode(it) }
         set(v) = prefs.edit().putString(K_SECRET, v?.let { Base32.encode(it) }).apply()
 
+    /** 자녀 이름 (QR의 계정 이름: 보호자 앱·Google OTP에서 자녀를 구분). 비어 있으면 "자녀 폰". */
+    var childName: String
+        get() = prefs.getString("child_name", "")!!
+        set(v) = prefs.edit().putString("child_name", v.trim()).apply()
+
     var parentNumbers: List<String>
         get() = prefs.getString(K_PARENTS, "")!!.split(',').map { it.trim() }.filter { it.isNotEmpty() }
         set(v) = prefs.edit().putString(K_PARENTS, v.joinToString(",")).apply()

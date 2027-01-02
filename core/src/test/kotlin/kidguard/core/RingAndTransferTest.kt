@@ -102,3 +102,25 @@ class PhoneFormatTest {
         assertEquals("1588", PhoneNumbers.format("1588"))
     }
 }
+
+class KidDirectoryTest {
+    private val a = KidDirectory.Kid("1", "010-1111-2222", Totp.newSecret())
+    private val b = KidDirectory.Kid("2", "01033334444", Totp.newSecret())
+
+    @Test fun `replies go to the kid with that number or channel`() {
+        assertEquals("2", KidDirectory.bySender(listOf(a, b), "+82 10-3333-4444")?.id)
+        assertNull(KidDirectory.bySender(listOf(a, b), "010-9999-0000"))
+        assertEquals("1", KidDirectory.byChannel(listOf(a, b), RemoteCrypto.channelId(a.secret!!))?.id)
+        assertEquals("2", KidDirectory.bySecret(listOf(a, b), b.secret!!.copyOf())?.id)
+        assertEquals("3", KidDirectory.nextId(listOf("1", "2")))
+        assertEquals("1", KidDirectory.nextId(emptyList()))
+    }
+
+    @Test fun `child name comes from the qr account`() {
+        val s = Totp.newSecret()
+        assertEquals("첫째", KidDirectory.nameFromOtpUri(Totp.uri(s, "첫째")))
+        assertEquals("Min Jun", KidDirectory.nameFromOtpUri(Totp.uri(s, "Min Jun")))
+        assertNull(KidDirectory.nameFromOtpUri(Totp.uri(s, "자녀 폰")))
+        assertNull(KidDirectory.nameFromOtpUri("https://x"))
+    }
+}

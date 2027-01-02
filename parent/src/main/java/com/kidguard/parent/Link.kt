@@ -20,14 +20,20 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** 부모 앱 저장소: 아들 폰 번호, OTP 키, 전송 상태, 주고받은 문자 기록, 마지막 상태. */
-class ParentStore private constructor(private val prefs: SharedPreferences) {
+class ParentStore private constructor(
+    private val prefs: SharedPreferences,
+    /** 자녀와 상관없는 앱 설정 (인터넷 제어 켜기, 앱 업데이트 정보). */
+    private val global: SharedPreferences,
+    /** 이 저장소의 자녀 id ([Kids]). */
+    val kidId: String,
+) {
     var kidNumber: String
         get() = prefs.getString("kid_number", "")!!
         set(v) = prefs.edit().putString("kid_number", v).apply()
 
     /** 자녀 이름 (첫 화면 표시용). */
     var kidName: String
-        get() = prefs.getString("kid_name", null)?.takeIf { it.isNotBlank() } ?: "자녀 폰"
+        get() = prefs.getString("kid_name", null)?.takeIf { it.isNotBlank() } ?: kidguard.core.KidDirectory.DEFAULT_NAME
         set(v) = prefs.edit().putString("kid_name", v.trim()).apply()
 
     /** 아들 폰과 같은 OTP 키. 이 폰이 곧 열쇠이므로 화면 잠금을 꼭 걸어 두어야 한다. */
@@ -83,11 +89,11 @@ class ParentStore private constructor(private val prefs: SharedPreferences) {
 
     /** 앱 업데이트: 마지막으로 받은 최신 릴리스 정보와 확인 시각. */
     var updateManifestText: String
-        get() = prefs.getString("update_manifest", "")!!
-        set(v) = prefs.edit().putString("update_manifest", v).apply()
+        get() = global.getString("update_manifest", null) ?: legacy.getString("update_manifest", "")!!
+        set(v) = global.edit().putString("update_manifest", v).apply()
     var updateCheckedAt: Long
-        get() = prefs.getLong("update_checked_at", 0)
-        set(v) = prefs.edit().putLong("update_checked_at", v).apply()
+        get() = global.getLong("update_checked_at", legacy.getLong("update_checked_at", 0))
+        set(v) = global.edit().putLong("update_checked_at", v).apply()
     val updateManifest: kidguard.core.UpdateManifest? get() = kidguard.core.UpdateManifest.parse(updateManifestText)
 
     /** 기록 한 줄. [net] 이면 인터넷으로 주고받은 것 (아니면 문자). */
@@ -100,8 +106,14 @@ class ParentStore private constructor(private val prefs: SharedPreferences) {
 
     /** 인터넷 제어를 쓸지 (연결 설정에서 끌 수 있음). */
     var netEnabled: Boolean
-        get() = prefs.getBoolean("net_enabled", true)
-        set(v) = prefs.edit().putBoolean("net_enabled", v).apply()
+        get() = global.getBoolean("net_enabled", legacy.getBoolean("net_enabled", true))
+        set(v) = global.edit().putBoolean("net_enabled", v).apply()
+
+    /** 예전(자녀 한 명) 버전이 앱 설정을 두던 곳. 옮기기 전 값을 읽을 때만 쓴다. */
+    private val legacy: SharedPreferences get() = if (kidId == Kids.FIRST) prefs else global
+
+    /** 이 자녀의 것을 모두 지운다 (자녀 삭제). */
+    fun clearKid() = prefs.edit().clear().apply()
 
     /** 마지막으로 자녀 폰 답장을 받은 시각 (인터넷·문자 모두). */
     var lastReplyAt: Long
@@ -152,8 +164,62 @@ class ParentStore private constructor(private val prefs: SharedPreferences) {
 
     companion object {
         private const val MAX_LOG = 100
-        fun get(context: Context) =
-            ParentStore(context.applicationContext.getSharedPreferences("kidguard_parent", Context.MODE_PRIVATE))
+
+        /** 지금 고른 자녀의 저장소. */
+        fun get(context: Context) = forKid(context, Kids.current(context))
+
+        /**
+         * 자녀별 저장소. 첫 자녀는 예전(한 명) 버전의 파일을 그대로 써서, 업데이트해도 연결이 그대로 이어진다.
+         */
+        fun forKid(context: Context, id: String): ParentStore {
+            val app = context.applicationContext
+            val name = if (id == Kids.FIRST) "kidguard_parent" else "kidguard_parent_k$id"
+            return ParentStore(app.getSharedPreferences(name, Context.MODE_PRIVATE), Kids.prefs(app), id)
+        }
+    }
+}
+
+/** 보호자 앱에 등록한 자녀 폰 목록과 지금 고른 자녀. */
+object Kids {
+    const val FIRST = "1"
+
+    fun prefs(context: Context): SharedPreferences =
+        context.applicationContext.getSharedPreferences("kidguard_parent_kids", Context.MODE_PRIVATE)
+
+    fun ids(context: Context): List<String> =
+        prefs(context).getString("ids", null)?.split(',')?.filter { it.isNotBlank() }?.ifEmpty { null } ?: listOf(FIRST)
+
+    fun current(context: Context): String = prefs(context).getString("current", null)?.takeIf { it in ids(context) } ?: ids(context).first()
+
+    fun select(context: Context, id: String) = prefs(context).edit().putString("current", id).apply()
+
+    fun all(context: Context): List<ParentStore> = ids(context).map { ParentStore.forKid(context, it) }
+
+    /** 연결까지 마친 자녀만. */
+    fun configured(context: Context): List<ParentStore> = all(context).filter { it.isConfigured }
+
+    fun directory(context: Context) = all(context).map { kidguard.core.KidDirectory.Kid(it.kidId, it.kidNumber, it.secret) }
+
+    /** 새 자녀를 만들고 고른다. */
+    fun add(context: Context): String {
+        val ids = ids(context)
+        val id = kidguard.core.KidDirectory.nextId(ids)
+        prefs(context).edit().putString("ids", (ids + id).joinToString(",")).putString("current", id).apply()
+        return id
+    }
+
+    /** 자녀를 지운다. 마지막 한 명은 지우지 않고 연결만 지운다. */
+    fun remove(context: Context, id: String) {
+        ParentStore.forKid(context, id).clearKid()
+        val rest = ids(context) - id
+        if (rest.isEmpty()) return
+        prefs(context).edit().putString("ids", rest.joinToString(",")).putString("current", rest.first()).apply()
+    }
+
+    /** 연결을 마치지 않은 채 남은 빈 자녀를 정리한다 (고른 자녀는 빼고). */
+    fun dropEmpty(context: Context) {
+        val cur = current(context)
+        all(context).filter { it.kidId != cur && it.secret == null && it.kidNumber.isBlank() }.forEach { remove(context, it.kidId) }
     }
 }
 
@@ -172,15 +238,15 @@ object Link {
      * 명령을 보낸다. [command] 는 "OPEN 30" 처럼 KG 뒤 부분 ("" 이면 관리 모드만 열기).
      * 지금 쓸 OTP 코드가 없으면(30초 안에 이미 두 번 씀) 다음 코드가 나올 때 자동으로 보낸다.
      */
-    fun send(context: Context, command: String, forceCode: Boolean = false, forceSms: Boolean = false): String {
-        val store = ParentStore.get(context)
+    fun send(context: Context, command: String, forceCode: Boolean = false, forceSms: Boolean = false, kidId: String = Kids.current(context)): String {
+        val store = ParentStore.forKid(context, kidId)
         val secret = store.secret ?: return "먼저 설정에서 OTP 키를 넣어 주세요"
         val now = System.currentTimeMillis()
-        if (!forceSms && !forceCode && ParentRemote.enabled(context) && command.trim().isNotEmpty()) return sendNet(context, command.trim())
+        if (!forceSms && !forceCode && ParentRemote.enabled(context, kidId) && command.trim().isNotEmpty()) return sendNet(context, command.trim(), kidId)
         val plan = ParentLink.plan(secret, now, store.link, command, forceCode)
         if (plan == null) {
             val wait = Totp.STEP_SECONDS * 1000 - now % (Totp.STEP_SECONDS * 1000) + 500
-            main.postDelayed({ send(context, command, forceCode) }, wait)
+            main.postDelayed({ send(context, command, forceCode, kidId = kidId) }, wait)
             return "다음 코드가 나오면 ${wait / 1000}초 뒤 자동으로 보냅니다"
         }
         store.link = plan.state
@@ -198,30 +264,30 @@ object Link {
      * 인터넷으로 보낸다. 보내지 못하거나 [NET_FALLBACK_MS] 안에 답장이 없으면 문자로 다시 보낸다
      * (보낸 인터넷 명령은 먼저 지워 두 번 실행되지 않게 한다).
      */
-    private fun sendNet(context: Context, command: String): String {
+    private fun sendNet(context: Context, command: String, kidId: String): String {
         val app = context.applicationContext
-        val store = ParentStore.get(app)
+        val store = ParentStore.forKid(app, kidId)
         val now = System.currentTimeMillis()
         store.link = store.link.copy(lastCommand = command, lastSentAtMs = now, retried = false) // 답장 해석(목록 반영)에 쓴다
         store.awaiting = command
         store.addLog(ParentStore.Entry(now, true, "KG $command", net = true))
         listener?.invoke()
         Thread {
-            val key = runCatching { ParentRemote.push(app, command) }.getOrNull()
+            val key = runCatching { ParentRemote.push(app, command, kidId) }.getOrNull()
             if (key == null) {
-                main.post { notice = "인터넷으로 보내지 못해 문자로 보냈습니다"; send(app, command, forceSms = true) }
+                main.post { notice = "인터넷으로 보내지 못해 문자로 보냈습니다"; send(app, command, forceSms = true, kidId = kidId) }
                 return@Thread
             }
             main.postDelayed({
                 if (store.lastReplyAt >= now) return@postDelayed
                 Thread {
-                    ParentRemote.fetchReplies(app) // 듣기 연결이 늦었을 수도 있으니 한 번 직접 확인
+                    ParentRemote.fetchReplies(app, kidId) // 듣기 연결이 늦었을 수도 있으니 한 번 직접 확인
                     if (store.lastReplyAt >= now) return@Thread
-                    val withdrawn = ParentRemote.withdraw(app, key)
+                    val withdrawn = ParentRemote.withdraw(app, key, kidId)
                     main.post {
                         if (store.lastReplyAt >= now) return@post
                         notice = if (withdrawn) "인터넷으로 답이 없어 문자로 다시 보냈습니다" else "인터넷 명령이 이미 전달됐을 수 있어 문자로는 보내지 않았습니다. 잠시 기다려 주세요"
-                        if (withdrawn) send(app, command, forceSms = true) else listener?.invoke()
+                        if (withdrawn) send(app, command, forceSms = true, kidId = kidId) else listener?.invoke()
                     }
                 }.start()
             }, NET_FALLBACK_MS)
@@ -230,8 +296,8 @@ object Link {
     }
 
     /** 아들 폰에서 온 답장 처리. */
-    fun onReply(context: Context, text: String, net: Boolean = false) {
-        val store = ParentStore.get(context)
+    fun onReply(context: Context, text: String, net: Boolean = false, kidId: String = Kids.current(context)) {
+        val store = ParentStore.forKid(context, kidId)
         val now = System.currentTimeMillis()
         store.lastReplyAt = now
         store.addLog(ParentStore.Entry(now, false, text, net))
@@ -245,6 +311,8 @@ object Link {
             val effect = ParentLink.onReply(secret, now, store.link, text)
             store.link = effect.state
             effect.note?.let { notice = it }
+            // 자녀가 여럿이면 다른 자녀의 답장·알림은 이름을 붙여 알린다
+            if (kidId != Kids.current(context) && Kids.ids(context).size > 1) notice = "${store.kidName}: ${ReplyParser.describeReply(text).lineSequence().first().take(60)}"
             effect.resend?.let { plan ->
                 sms(context, store.kidNumber, plan.message)
                 store.addLog(ParentStore.Entry(now, true, plan.message + "  (자동 재전송)"))
@@ -284,17 +352,16 @@ object Link {
     }
 }
 
-/** 아들 폰 번호에서 온 "[KidGuard]" 문자만 받는다. */
+/** 등록된 자녀 폰 번호에서 온 "[KidGuard]" 문자만 받아, 보낸 번호로 어느 자녀 것인지 찾는다. */
 class ReplyReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return
-        val kid = ParentStore.get(context).kidNumber
-        if (kid.isBlank()) return
+        val kids = Kids.directory(context)
         val parts = Telephony.Sms.Intents.getMessagesFromIntent(intent) ?: return
         parts.groupBy { it.originatingAddress.orEmpty() }.forEach { (sender, msgs) ->
-            if (!PhoneNumbers.same(sender, kid)) return@forEach
+            val kid = kidguard.core.KidDirectory.bySender(kids, sender) ?: return@forEach
             val body = msgs.joinToString("") { it.messageBody.orEmpty() }
-            if (body.contains("[KidGuard]")) Link.onReply(context, body)
+            if (body.contains("[KidGuard]")) Link.onReply(context, body, kidId = kid.id)
         }
     }
 }
