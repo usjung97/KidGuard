@@ -234,8 +234,11 @@ object SmsGate {
     /** 마스터키는 아무 번호에서나 받으므로 실패 횟수를 따로 센다 (아이가 부모의 OTP를 막지 못하게). */
     const val MASTER_MAX_FAILURES = 10
     const val MASTER_LOCKOUT_MS = 60 * 60_000L
-    /** 마스터키로 연 관리 모드에서는 쓸 수 없는 명령. */
-    val MASTER_FORBIDDEN = setOf("RELEASE", "MASTER OFF", "MASTER NEW", "SUSPEND")
+    /**
+     * 마스터키로 연 관리 모드에서는 쓸 수 없는 명령: 비상 코드로 비상 코드를 바꾸지 않는다.
+     * 보호 끄기(SUSPEND)와 완전 해제(RELEASE)는 비상 코드로도 바로 할 수 있다 (보호자가 정한 방침).
+     */
+    val MASTER_FORBIDDEN = setOf("MASTER OFF", "MASTER NEW")
 
     val HELP = """
         KG <OTP코드>: 관리 모드 열기(15분)
@@ -249,7 +252,7 @@ object SmsGate {
         EXEMPT ADD 패키지 / EXEMPT DEL 패키지 / EXEMPTS: 필터 제외 앱
         ACCOUNTS 분: 계정 추가 허용 (0=닫기)
         SUSPEND 분|ALL: 보호 기능 일시 해제 / RESUME: 다시 켜기
-        RECOVER: 연결 키 분실 복구 요청 (24시간 뒤) / RECOVER CANCEL: 복구·완전 해제 요청 취소
+        RECOVER: 새 보호자 앱 연결 열기 (2시간) / RECOVER CANCEL: 닫기
         PARENT ADD 번호 / PARENT DEL 번호 / PARENTS: 보호자 번호
         UPDATE: 새 버전 받아 설치 (인터넷 필요)
         MASTER NEW: 새 마스터키를 이메일로 / MASTER NEW APP: 보호자 앱으로 (인터넷 제어)

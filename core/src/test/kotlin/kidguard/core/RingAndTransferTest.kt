@@ -59,14 +59,12 @@ class RingAndTransferTest {
 }
 
 class RecoveryWindowTest {
-    @Test fun `waits a day then opens for two days`() {
-        val r = RecoveryWindow.plan(RecoveryWindow.Kind.RELEASE, 1_000L)
+    @Test fun `link recovery opens now for two hours`() {
+        val r = RecoveryWindow.plan(RecoveryWindow.Kind.LINK, 1_000L)
         val h = 3_600_000L
-        assertEquals(RecoveryWindow.Phase.WAITING, RecoveryWindow.phase(r.readyAt, r.until, 1_000L))
-        assertEquals(RecoveryWindow.Phase.WAITING, RecoveryWindow.phase(r.readyAt, r.until, 1_000L + 24 * h - 1))
-        assertEquals(RecoveryWindow.Phase.READY, RecoveryWindow.phase(r.readyAt, r.until, 1_000L + 24 * h))
-        assertEquals(RecoveryWindow.Phase.READY, RecoveryWindow.phase(r.readyAt, r.until, 1_000L + 72 * h - 1))
-        assertEquals(RecoveryWindow.Phase.NONE, RecoveryWindow.phase(r.readyAt, r.until, 1_000L + 72 * h))
+        assertEquals(RecoveryWindow.Phase.READY, RecoveryWindow.phase(r.readyAt, r.until, 1_000L))
+        assertEquals(RecoveryWindow.Phase.READY, RecoveryWindow.phase(r.readyAt, r.until, 1_000L + 2 * h - 1))
+        assertEquals(RecoveryWindow.Phase.NONE, RecoveryWindow.phase(r.readyAt, r.until, 1_000L + 2 * h))
         assertEquals(RecoveryWindow.Phase.NONE, RecoveryWindow.phase(0, 0, 5))
     }
 
@@ -75,8 +73,9 @@ class RecoveryWindowTest {
         assertEquals(RecoveryWindow.Kind.RELEASE, RecoveryWindow.Kind.of("RELEASE"))
     }
 
-    @Test fun `emergency codes still cannot release by sms`() {
-        assertTrue("RELEASE" in SmsGate.MASTER_FORBIDDEN)
+    @Test fun `emergency codes can release but not renew codes by sms`() {
+        assertTrue("RELEASE" !in SmsGate.MASTER_FORBIDDEN && "SUSPEND" !in SmsGate.MASTER_FORBIDDEN)
+        assertTrue("MASTER NEW" in SmsGate.MASTER_FORBIDDEN && "MASTER OFF" in SmsGate.MASTER_FORBIDDEN)
     }
 }
 

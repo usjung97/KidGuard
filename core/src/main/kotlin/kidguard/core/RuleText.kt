@@ -166,7 +166,7 @@ object ReplyParser {
         "ACCOUNTS" to "계정 추가 허용", "SUSPEND" to "보호 잠시 끄기", "RESUME" to "보호 다시 켜기",
         "REPORT" to "매일 보고 설정", "MASTER NEW" to "새 비상 코드", "MASTER OFF" to "비상 코드 없애기",
         "RELEASE" to "완전 해제", "HELP" to "명령 목록", "END" to "관리 모드 닫기",
-        "RECOVER" to "연결 복구 요청", "RECOVER CANCEL" to "복구·해제 요청 취소", "UPDATE" to "앱 업데이트",
+        "RECOVER" to "연결 복구 열기", "RECOVER CANCEL" to "연결 복구 닫기", "UPDATE" to "앱 업데이트",
     )
 
     /**

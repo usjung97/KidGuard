@@ -87,7 +87,6 @@ class ChildScreensTest {
         a.nav.push(a.codesScreen()); Shot.screen(a, "child-20-new-codes")
         a.nav.push(a.codesQrScreen()); Shot.screen(a, "child-31-codes-qr"); a.nav.back(); a.nav.back()
         a.nav.home()
-        a.nav.push(a.emergencyScreen()); Shot.screen(a, "child-23-emergency")
     }
 
     @Test fun needsOwnerAndSms() {
@@ -124,41 +123,38 @@ class ChildScreensTest {
 
     @Test fun recovery() {
         configure()
-        val now = System.currentTimeMillis()
-        store.recoveryReadyAt = now + 20 * 3_600_000L
-        store.recoveryUntil = store.recoveryReadyAt + Recovery.WINDOW_MS
-        var a = launch()
-        Shot.screen(a, "child-27-home-recovery-waiting")
-        store.recoveryReadyAt = now - 60_000
-        a = launch()
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        // 문자 RECOVER: 지금부터 2시간 동안 첫 화면에 새 보호자 앱 연결
+        org.junit.Assert.assertTrue(Recovery.request(ctx, "문자").startsWith("연결 복구를 열었습니다"))
+        org.junit.Assert.assertEquals(Recovery.Phase.READY, Recovery.phase(ctx))
+        val a = launch()
         Shot.screen(a, "child-28-home-recovery-ready")
+        org.junit.Assert.assertEquals("연결 복구를 닫았습니다", Recovery.cancel(ctx, "문자"))
+        org.junit.Assert.assertEquals(Recovery.Phase.NONE, Recovery.phase(ctx))
     }
 
-    @Test fun masterRelease() {
+    @Test fun oldWaitingRequestsAreMigrated() {
         configure()
         val ctx = org.robolectric.RuntimeEnvironment.getApplication()
-        val release = kidguard.core.RecoveryWindow.Kind.RELEASE
-        org.junit.Assert.assertTrue(Recovery.request(ctx, "자녀 폰 화면", release).startsWith("완전 해제를 요청했습니다"))
-        org.junit.Assert.assertEquals(Recovery.Phase.WAITING, Recovery.phase(ctx))
-        org.junit.Assert.assertEquals(release, Recovery.kind(ctx))
-        // 한 번에 하나만: 연결 복구는 거절, 기다리는 동안 해제도 안 됨
-        org.junit.Assert.assertTrue(Recovery.request(ctx, "문자").contains("한 번에 하나만"))
-        org.junit.Assert.assertTrue(Recovery.release(ctx).single().startsWith("✗"))
-        var a = launch()
-        Shot.screen(a, "child-33-home-release-waiting")
-        // 24시간이 지나면 첫 화면에 완전 해제 카드
-        store.recoveryReadyAt = System.currentTimeMillis() - 60_000
-        a = launch()
-        Shot.screen(a, "child-34-home-release-ready")
-        org.junit.Assert.assertTrue(texts(a.window.decorView).contains("완전 해제"))
-        // RECOVER CANCEL 과 같은 취소 경로로 함께 취소된다
-        org.junit.Assert.assertEquals("완전 해제 요청을 취소했습니다", Recovery.cancel(ctx, "문자"))
+        val now = System.currentTimeMillis()
+        // 예전 버전: 24시간 뒤 연결 복구 → 지금 바로 열림
+        store.recoveryReadyAt = now + 20 * 3_600_000L; store.recoveryUntil = store.recoveryReadyAt + 48 * 3_600_000L; store.recoveryKind = null
+        Recovery.migrate(ctx, now)
+        org.junit.Assert.assertEquals(Recovery.Phase.READY, Recovery.phase(ctx))
+        // 예전 버전: 24시간 뒤 완전 해제 요청 → 지움 (이제 비상 코드로 바로 함)
+        store.recoveryReadyAt = now + 20 * 3_600_000L; store.recoveryUntil = store.recoveryReadyAt + 48 * 3_600_000L; store.recoveryKind = "RELEASE"
+        Recovery.migrate(ctx, now)
         org.junit.Assert.assertEquals(Recovery.Phase.NONE, Recovery.phase(ctx))
-        // 예전 버전에서 저장된 요청(종류 없음)은 연결 복구
-        store.recoveryReadyAt = System.currentTimeMillis() - 60_000
-        store.recoveryUntil = store.recoveryReadyAt + Recovery.WINDOW_MS
-        org.junit.Assert.assertEquals(kidguard.core.RecoveryWindow.Kind.LINK, Recovery.kind(ctx))
-        org.junit.Assert.assertTrue(Recovery.release(ctx).single().startsWith("✗"))
+    }
+
+    @Test fun emergencyChoices() {
+        configure()
+        val a = launch()
+        MainActivity.EmergencyAction.entries.forEachIndexed { i, act ->
+            a.emergencyAction = act
+            a.nav.push(a.emergencyScreen()); Shot.screen(a, "child-23-emergency" + if (i == 0) "" else "-${act.name.lowercase()}"); a.nav.back()
+        }
+        a.nav.push(a.emergencyNumbersScreen()); Shot.screen(a, "child-36-emergency-new-parent")
     }
 
     private fun texts(v: android.view.View): String = when (v) {

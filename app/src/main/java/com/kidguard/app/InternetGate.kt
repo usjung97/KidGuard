@@ -74,7 +74,7 @@ class BootReceiver : BroadcastReceiver() {
             StatusReport.scheduleDaily(context)
             PolicyManager(context).closeAccountsIfExpired()
             PolicyManager(context).resumeIfExpired()
-            Recovery.reschedule(context)
+            Recovery.migrate(context)
             Remote.start(context)
             SimWatch.check(context)
             // 앱 업데이트로 다시 시작됐으면 보호자에게 완료를 알린다. 아니면 혹시 풀어 둔 설치 제한만 되돌린다.

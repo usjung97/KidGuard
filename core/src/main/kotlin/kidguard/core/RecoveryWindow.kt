@@ -1,19 +1,19 @@
 package kidguard.core
 
 /**
- * 비상 코드로 요청하는 "기다렸다가 하는" 일 (연결 복구, 완전 해제).
+ * 비상 코드로 여는 "보호자 연결 복구" 창: 지금부터 [WINDOW_MS](2시간) 동안 보호자 코드 없이 새 보호자 앱을 연결할 수 있다.
  *
- * 요청하면 [DELAY_MS](24시간) 뒤부터 [WINDOW_MS](48시간) 동안만 할 수 있다. 자녀가 비상 코드를 알게 되어도
- * 보호자가 알림을 받고 그 사이에 취소할 수 있도록 기다리게 한다. 한 번에 하나만 요청할 수 있다.
+ * 예전에는 24시간을 기다리게 했지만, 사용자(보호자)가 정한 방침에 따라 기다리지 않는다:
+ * 가정용 도구이고, 자녀가 비상 코드를 알게 되는 경우는 상정하지 않으며, 알게 되면 비상 코드를 새로 만든다.
  */
 object RecoveryWindow {
-    const val DELAY_MS = 24 * 3_600_000L
-    const val WINDOW_MS = 48 * 3_600_000L
+    const val DELAY_MS = 0L
+    const val WINDOW_MS = 2 * 3_600_000L
 
     enum class Kind(val word: String, val label: String) {
         /** 보호자 코드 없이 새 보호자 앱 연결. */
         LINK("LINK", "보호자 연결 복구"),
-        /** 새 보호자 앱 없이 완전 해제 (관리 권한 삭제, 앱을 지울 수 있게 됨). */
+        /** 예전 버전의 "24시간 뒤 완전 해제" 요청 (이제는 비상 코드로 바로 하므로 읽어서 지우기만 한다). */
         RELEASE("RELEASE", "완전 해제");
 
         companion object {

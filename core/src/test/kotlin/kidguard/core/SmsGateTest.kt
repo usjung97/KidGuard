@@ -252,17 +252,18 @@ class SmsGateMasterTest {
         assertEquals(0, o.usedMasterIndex)
     }
 
-    @Test fun `master session cannot release or wipe master codes`() {
+    @Test fun `master session can pause or release but cannot change master codes`() {
         val s = send("KG ${codes[1]}").state
-        assertTrue(reply(send("KG RELEASE", state = s)).contains("할 수 없습니다"))
         assertTrue(reply(send("KG MASTER OFF", state = s)).contains("할 수 없습니다"))
         assertTrue(reply(send("KG MASTER NEW", state = s)).contains("할 수 없습니다"))
         assertTrue(reply(send("KG MASTER NEW APP", state = s)).contains("할 수 없습니다"))
-        assertTrue(reply(send("KG SUSPEND ALL", state = s)).contains("할 수 없습니다"))
-        // 연결 키를 잃은 보호자가 빌린 폰에서 복구를 요청·취소할 수 있어야 한다
+        // 보호자가 정한 방침: 비상 코드로 보호를 바로 끄거나 완전 해제할 수 있다
+        assertEquals(Command.Release, assertIs<SmsAction.Run>(send("KG RELEASE", state = s).action).command)
+        assertEquals(Command.Suspend(null), assertIs<SmsAction.Run>(send("KG SUSPEND ALL", state = s).action).command)
         assertEquals(Command.Recover, assertIs<SmsAction.Run>(send("KG RECOVER", state = s).action).command)
         assertEquals(Command.RecoverCancel, assertIs<SmsAction.Run>(send("KG RECOVER CANCEL", state = s).action).command)
         assertEquals(Command.Resume, assertIs<SmsAction.Run>(send("KG RESUME", state = s).action).command)
+        assertEquals(Command.ParentAdd("01022223333"), assertIs<SmsAction.Run>(send("KG PARENT ADD 01022223333", state = s).action).command)
     }
 
     @Test fun `parent otp session can wipe master codes`() {
