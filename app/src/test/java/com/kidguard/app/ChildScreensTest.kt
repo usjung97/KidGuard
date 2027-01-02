@@ -154,6 +154,19 @@ class ChildScreensTest {
         a.nav.push(a.appSitesScreen("com.kakao.talk")); Shot.screen(a, "child-37-app-sites")
     }
 
+    @Test fun precheckVerdicts() {
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        runCatching { shadowOf(ctx.packageManager).removePackage("com.kakao.talk") }
+        org.junit.Assert.assertTrue(OwnerPrecheck.run(ctx).accountApps.isEmpty())
+        var a = launch()
+        a.nav.push(a.ownerGuideScreen()); Shot.screen(a, "child-39-precheck-check")       // 🟡 직접 확인 필요
+        a.precheckGoogle = true; a.precheckSamsung = true
+        a.nav.refresh(force = true); Shot.screen(a, "child-40-precheck-ok")              // 🟢
+        org.robolectric.Shadows.shadowOf(android.accounts.AccountManager.get(ctx)).addAccount(android.accounts.Account("kid@gmail.com", "com.google"))
+        a = launch()
+        a.nav.push(a.ownerGuideScreen()); Shot.screen(a, "child-41-precheck-blocked")    // 🔴
+    }
+
     @Test fun oldWaitingRequestsAreMigrated() {
         configure()
         val ctx = org.robolectric.RuntimeEnvironment.getApplication()

@@ -229,3 +229,17 @@ class ReleaseNoticeTest {
         assertEquals("RELEASE", ReplyParser.parse(text).verb)
     }
 }
+
+class OwnerVerdictTest {
+    @Test fun `verdict is red only for sure blockers, yellow until google and samsung are checked`() {
+        val blocked = OwnerVerdict.of(listOf("com.google: a@gmail.com"), emptyList(), 1, true, true)
+        assertEquals(OwnerVerdict.Level.BLOCKED, blocked.level)
+        assertTrue(OwnerVerdict.headline(blocked).contains("a@gmail.com"))
+        assertEquals(OwnerVerdict.Level.BLOCKED, OwnerVerdict.of(emptyList(), emptyList(), 2, true, true).level)
+        assertEquals(OwnerVerdict.Level.BLOCKED, OwnerVerdict.of(emptyList(), listOf("카카오톡"), 1, true, true).level)
+        val check = OwnerVerdict.of(emptyList(), emptyList(), 1, false, true)
+        assertEquals(OwnerVerdict.Level.CHECK, check.level)
+        assertEquals(listOf("Google 계정"), check.toCheck)
+        assertEquals(OwnerVerdict.Level.OK, OwnerVerdict.of(emptyList(), emptyList(), 1, true, true).level)
+    }
+}

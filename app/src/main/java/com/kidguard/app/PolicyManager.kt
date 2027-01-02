@@ -59,7 +59,8 @@ class PolicyManager(private val context: Context) {
         if (!isDeviceOwner) return listOf(
             "✗ 관리 권한(Device Owner)이 없어 보호를 시작할 수 없습니다",
             "첫 화면의 '관리 권한 등록 방법'을 따라 PC에서 등록한 뒤 다시 눌러 주세요.",
-            "가장 흔한 원인: 휴대폰에 Google·삼성 계정이나 앱 계정이 남아 있음",
+            "가장 흔한 원인: 휴대폰에 Google·삼성 계정이나 앱 계정(카카오톡 등)이 남아 있어 등록 명령이 실패한 것입니다",
+            "→ '관리 권한 등록 방법'의 등록 전 점검을 보세요 (초록색이어도 Google·삼성 계정은 직접 확인)",
         )
         val log = mutableListOf<String>()
         // 정책 적용은 곧 "다시 켜기"이기도 하다: 일시 해제 중이면 끝낸다.

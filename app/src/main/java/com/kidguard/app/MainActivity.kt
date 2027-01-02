@@ -393,7 +393,8 @@ class MainActivity : Activity() {
         addView(ui.button("보호 시작") {
             val log = policy.applyBaseline()
             Dialogs.result(this@MainActivity, "보호 시작", log)
-            if (log.none { it.startsWith("✗ 관리 권한") }) nav.home()
+            // 관리 권한이 없으면 보통 계정이 남아 등록 명령이 실패한 것: 등록 전 점검으로 안내
+            if (log.none { it.startsWith("✗ 관리 권한") }) nav.home() else nav.push(ownerGuideScreen())
         })
     }
 
@@ -703,6 +704,13 @@ class MainActivity : Activity() {
             typeface = android.graphics.Typeface.MONOSPACE; setTextIsSelectable(true)
             background = ui.rounded(0xFFEDEFF3.toInt(), 8); setPadding(ui.dp(10), ui.dp(8), ui.dp(10), ui.dp(8))
         }
+        if (!owner) addView(ui.card {
+            addView(ui.heading("완전 해제 뒤 다시 등록할 때"))
+            addView(ui.body("완전 해제 직후에는 USB 디버깅을 다시 켤 수 있고 초기화도 막혀 있지 않습니다. 두 길 중 하나를 고르세요.\n" +
+                "① 계정(Google·삼성·카카오톡 등)을 모두 지우고 PC(adb)로 바로 다시 등록\n" +
+                "② 공장 초기화 후 계정 없이 시작해 QR로 등록\n" +
+                "등록한 뒤 Google 계정은 '계정 추가 허용'(보호자 앱 ACCOUNTS 10, 또는 금융·결제 앱 → 삼성 계정 로그인 허용) 동안 다시 로그인하면 됩니다.").apply { setPadding(0, ui.dp(6), 0, 0) })
+        })
         addView(ui.sectionLabel("QR로 등록 (권장, PC 없음)"))
         addView(ui.card {
             addView(ui.heading("보호자 앱의 QR로 등록"))
@@ -743,20 +751,32 @@ class MainActivity : Activity() {
     }
 
     /** 관리 권한 등록 전 점검 카드: 보이는 계정, 계정을 만드는 앱, 프로필 수. */
+    /** 등록 전 점검: 맨 위에 결론(🔴 막힘 / 🟡 직접 확인 / 🟢 등록 가능), 항목마다 색. */
+    internal var precheckGoogle = false
+    internal var precheckSamsung = false
+
     private fun addPrecheck(parent: LinearLayout) {
         val r = OwnerPrecheck.run(this)
+        val v = kidguard.core.OwnerVerdict.of(r.visibleAccounts, r.accountApps, r.profiles, precheckGoogle, precheckSamsung)
+        val tone = when (v.level) { kidguard.core.OwnerVerdict.Level.BLOCKED -> Tone.DANGER; kidguard.core.OwnerVerdict.Level.CHECK -> Tone.WARNING; else -> Tone.SUCCESS }
+        val dot = when (v.level) { kidguard.core.OwnerVerdict.Level.BLOCKED -> "🔴"; kidguard.core.OwnerVerdict.Level.CHECK -> "🟡"; else -> "🟢" }
+        parent.addView(ui.notice(kidguard.core.OwnerVerdict.headline(v), tone, dot))
         parent.addView(ui.card {
             addView(ui.heading("등록 전 점검"))
             addView(ui.caption("계정이 하나라도 있거나 보안 폴더·듀얼 메신저가 있으면 등록이 실패합니다.").apply { setPadding(0, ui.dp(4), 0, ui.dp(8)) })
-            addView(ui.fact("프로필", if (r.profiles <= 1) "1개 ✓" else "${r.profiles}개 ✗ (보안 폴더·듀얼 메신저·업무 프로필 지우기)",
+            addView(ui.fact("프로필", if (r.profiles <= 1) "1개 ✓ (정상: 이 폰 사용자 하나)" else "${r.profiles}개 ✗ (보안 폴더·듀얼 메신저·업무 프로필 지우기)",
                 if (r.profiles <= 1) Tone.SUCCESS.fg else Tone.DANGER.fg))
-            addView(ui.fact("보이는 계정", if (r.visibleAccounts.isEmpty()) "없음" else r.visibleAccounts.joinToString("\n") + " ✗",
-                if (r.visibleAccounts.isEmpty()) Palette.TEXT else Tone.DANGER.fg))
-            addView(ui.fact("계정을 만드는 앱", if (r.accountApps.isEmpty()) "없음 ✓" else r.accountApps.joinToString(", ") + " ⚠️",
-                if (r.accountApps.isEmpty()) Tone.SUCCESS.fg else Tone.WARNING.fg))
-            if (r.accountApps.isNotEmpty()) addView(ui.caption("이 앱들에 로그인했다면 계정이 남아 있습니다. 가장 확실한 방법은 등록이 끝날 때까지 지워 두는 것입니다 (등록 뒤 다시 설치).").apply { setPadding(0, ui.dp(6), 0, 0) })
-            addView(ui.caption("Google·삼성 계정은 앱이 볼 수 없습니다. '계정 관리 열기'에서 직접 확인하고 로그아웃(삭제)하세요. " +
-                "Android는 다른 앱의 계정을 보여 주지 않으므로, 마지막 확인은 아래 1번의 PC 명령으로 합니다.").apply { setPadding(0, ui.dp(8), 0, ui.dp(8)) })
+            addView(ui.fact("앱에 보이는 계정", if (r.visibleAccounts.isEmpty()) "없음 (Google·삼성 계정은 확인 불가)" else r.visibleAccounts.joinToString("\n") + " ✗",
+                if (r.visibleAccounts.isEmpty()) Palette.SUBTEXT else Tone.DANGER.fg))
+            addView(ui.fact("계정을 만드는 앱", if (r.accountApps.isEmpty()) "없음 ✓" else r.accountApps.joinToString(", ") + " ✗ (등록이 끝날 때까지 지우기)",
+                if (r.accountApps.isEmpty()) Tone.SUCCESS.fg else Tone.DANGER.fg))
+            addView(ui.fact("Google 계정", if (precheckGoogle) "없음 ✓ (직접 확인함)" else "확인 불가 ⚠️ 직접 확인", if (precheckGoogle) Tone.SUCCESS.fg else Tone.WARNING.fg))
+            addView(ui.fact("삼성 계정", if (precheckSamsung) "없음 ✓ (직접 확인함)" else "확인 불가 ⚠️ 직접 확인", if (precheckSamsung) Tone.SUCCESS.fg else Tone.WARNING.fg))
+            addView(ui.caption("Android는 다른 앱의 계정(Google·삼성)을 보여 주지 않습니다. '계정 관리 열기'에서 확인하고 지운 뒤 아래를 누르세요. 마지막 확인은 PC의 dumpsys 명령입니다.").apply { setPadding(0, ui.dp(8), 0, ui.dp(6)) })
+            addView(ui.chips(listOf(
+                ui.chip(if (precheckGoogle) "✓ Google 계정 없음" else "Google 계정 없음 (지웠습니다)", precheckGoogle) { precheckGoogle = !precheckGoogle; nav.refresh(force = true) },
+                ui.chip(if (precheckSamsung) "✓ 삼성 계정 없음" else "삼성 계정 없음 (지웠습니다)", precheckSamsung) { precheckSamsung = !precheckSamsung; nav.refresh(force = true) },
+            )))
             addView(ui.buttons(
                 ui.button("계정 관리 열기", ButtonStyle.SECONDARY) { runCatching { openExternal(Intent(Settings.ACTION_SYNC_SETTINGS)) } },
                 ui.button("다시 점검", ButtonStyle.SECONDARY) { nav.refresh(force = true) },
