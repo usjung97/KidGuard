@@ -375,6 +375,8 @@ class MainActivity : Activity() {
             ).joinToString(" · ")).apply { gravity = Gravity.CENTER; setPadding(0, ui.dp(8), 0, 0) })
         })
 
+        addView(ui.notice("자녀 폰의 카메라 앱으로 찍으면 설치되지 않습니다. 카메라 앱은 QR의 글만 보여 줍니다. " +
+            "공장 초기화 직후 첫 '시작' 화면을 6번 눌러 열리는 'QR 리더'로 찍어야 합니다. 기본 설정을 이미 끝냈다면 다시 초기화하세요.", Tone.WARNING, "⚠️"))
         addView(ui.card {
             addView(ui.heading("사용 순서"))
             addView(ui.body("1. 자녀 폰을 공장 초기화합니다 (설정 → 일반 → 초기화 → 기기 전체 초기화).\n" +
