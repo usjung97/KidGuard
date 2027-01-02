@@ -91,3 +91,14 @@ class ProtectionReplyTest {
         assertNull(ReplyParser.protectionUntil("[KidGuard] OPEN: OK 30분", now))
     }
 }
+
+class PhoneFormatTest {
+    @Test fun `numbers are shown with hyphens`() {
+        assertEquals("010-1234-5678", PhoneNumbers.format("01012345678"))
+        assertEquals("010-1234-5678", PhoneNumbers.format("+82 10-1234-5678"))
+        assertEquals("011-123-4567", PhoneNumbers.format("0111234567"))
+        assertEquals("02-123-4567", PhoneNumbers.format("021234567"))
+        assertEquals("02-1234-5678", PhoneNumbers.format("0212345678"))
+        assertEquals("1588", PhoneNumbers.format("1588"))
+    }
+}

@@ -25,6 +25,11 @@ class ParentStore private constructor(private val prefs: SharedPreferences) {
         get() = prefs.getString("kid_number", "")!!
         set(v) = prefs.edit().putString("kid_number", v).apply()
 
+    /** 자녀 이름 (첫 화면 표시용). */
+    var kidName: String
+        get() = prefs.getString("kid_name", null)?.takeIf { it.isNotBlank() } ?: "자녀 폰"
+        set(v) = prefs.edit().putString("kid_name", v.trim()).apply()
+
     /** 아들 폰과 같은 OTP 키. 이 폰이 곧 열쇠이므로 화면 잠금을 꼭 걸어 두어야 한다. */
     var secret: ByteArray?
         get() = prefs.getString("secret", null)?.let { Base32.decode(it) }?.takeIf { it.isNotEmpty() }

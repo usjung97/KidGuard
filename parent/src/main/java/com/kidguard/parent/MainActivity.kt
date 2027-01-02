@@ -161,6 +161,7 @@ class MainActivity : Activity() {
 
         val h = childHero()
         addView(ui.hero(h.first, h.second, h.third, h.fourth))
+        addView(kidNumberRow())
         if (store.receivedCodes.isNotEmpty()) addView(ui.card(12) {
             addView(ui.notice("자녀 폰에서 새 비상 코드 ${store.receivedCodes.size}개를 받았습니다. 메일·메모에 보관해 주세요.", Tone.WARNING, "🗝️"))
             addView(ui.button("비상 코드 보기") { nav.push(receivedCodesScreen()) })
@@ -394,6 +395,29 @@ class MainActivity : Activity() {
     }
 
     private data class Quad(val first: String, val second: String, val third: Tone, val fourth: String)
+
+    /** 첫 화면: 지금 제어하는 자녀 폰의 이름과 번호. 누르면 전화 걸기·번호 바꾸기. */
+    private fun kidNumberRow() = ui.listCard(listOf(
+        ui.row(store.kidName, kidguard.core.PhoneNumbers.format(store.kidNumber), "전화 · 바꾸기", "📱", Tone.INFO, Palette.PRIMARY) {
+            android.app.AlertDialog.Builder(this).setTitle("${store.kidName} ${kidguard.core.PhoneNumbers.format(store.kidNumber)}")
+                .setItems(arrayOf("📞 전화 걸기", "✏️ 번호 바꾸기")) { _, i ->
+                    if (i == 0) dial(store.kidNumber) else editKidNumber()
+                }.setNegativeButton("닫기", null).show()
+        },
+    )).apply { (layoutParams as? LinearLayout.LayoutParams)?.topMargin = ui.dp(10) }
+
+    private fun dial(number: String) {
+        authedAt = System.currentTimeMillis() // 전화 앱에서 돌아올 때 다시 묻지 않게
+        runCatching { startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + kidguard.core.PhoneNumbers.normalize(number)))) }
+            .onFailure { Dialogs.toast(this, "전화 앱을 열 수 없습니다") }
+    }
+
+    private fun editKidNumber() {
+        Dialogs.input(this@MainActivity, "자녀 폰 번호", null, "010-1234-5678", store.kidNumber, InputType.TYPE_CLASS_PHONE, "저장") { v ->
+            if (v.count { it.isDigit() } < 10) Dialogs.toast(this@MainActivity, "번호를 확인해 주세요")
+            else { store.kidNumber = v; nav.refresh(force = true) }
+        }
+    }
 
     private fun childHero(): Quad {
         val s = store.lastStatus ?: return Quad("아직 상태를 모릅니다", "'지금 상태 확인'을 눌러 주세요", Tone.NEUTRAL, "📱")
@@ -909,12 +933,7 @@ class MainActivity : Activity() {
 
     internal fun connectionScreen(): Screen = Screen("연결 설정") {
         addView(ui.listCard(listOf(
-            ui.row("자녀 폰 번호", store.kidNumber, "바꾸기", "📞", Tone.INFO, Palette.PRIMARY) {
-                Dialogs.input(this@MainActivity, "자녀 폰 번호", null, "010-1234-5678", store.kidNumber, InputType.TYPE_CLASS_PHONE, "저장") { v ->
-                    if (v.count { it.isDigit() } < 10) Dialogs.toast(this@MainActivity, "번호를 확인해 주세요")
-                    else { store.kidNumber = v; nav.refresh() }
-                }
-            },
+            ui.row("자녀 폰 번호", kidguard.core.PhoneNumbers.format(store.kidNumber), "바꾸기", "📞", Tone.INFO, Palette.PRIMARY) { editKidNumber() },
             ui.row("인터넷 제어", if (ParentRemote.configured) "인터넷으로 먼저 보내고, 답이 없으면 문자로" else "이 빌드에는 인터넷 제어 주소가 없습니다",
                 ParentRemote.stateText(this@MainActivity), "🌐", if (ParentRemote.enabled(this@MainActivity)) Tone.INFO else Tone.NEUTRAL) {
                 if (!ParentRemote.configured) Dialogs.info(this@MainActivity, "인터넷 제어", "릴리스를 만들 때 Firebase 주소(KIDGUARD_FIREBASE_URL)를 넣은 앱에서만 쓸 수 있습니다. 지금은 문자로만 제어합니다.")

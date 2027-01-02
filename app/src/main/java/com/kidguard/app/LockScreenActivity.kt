@@ -86,7 +86,14 @@ class LockScreenActivity : Activity() {
         })
         content.addView(ui.text(reason(store), 16f, 0xFFB8C2D9.toInt()).apply { gravity = Gravity.CENTER })
         content.addView(ui.spacer(28))
-        content.addView(ui.button("📞  전화 걸기") { startActivity(Intent(Intent.ACTION_DIAL)) })
+        // 보호자에게 바로 전화 (번호가 채워진 전화 앱). 전화 앱은 키오스크 허용 목록에 있다.
+        store.parentNumbers.forEachIndexed { i, n ->
+            content.addView(ui.button("📞  보호자${if (store.parentNumbers.size > 1) " ${i + 1}" else ""}에게 전화 (${kidguard.core.PhoneNumbers.format(n)})") {
+                startActivity(Intent(Intent.ACTION_DIAL, android.net.Uri.parse("tel:" + kidguard.core.PhoneNumbers.normalize(n))))
+            }.apply { (layoutParams as? LinearLayout.LayoutParams)?.bottomMargin = ui.dp(8) })
+        }
+        content.addView(ui.button(if (store.parentNumbers.isEmpty()) "📞  전화 걸기" else "📞  다른 번호로 전화 걸기",
+            if (store.parentNumbers.isEmpty()) com.kidguard.ui.ButtonStyle.PRIMARY else com.kidguard.ui.ButtonStyle.SECONDARY) { startActivity(Intent(Intent.ACTION_DIAL)) })
         content.addView(ui.caption("긴급 전화(112, 119)와 보호자에게 거는 전화는 언제든 됩니다.", 0xFF8C96AD.toInt()).apply {
             gravity = Gravity.CENTER; setPadding(0, ui.dp(8), 0, 0)
         })

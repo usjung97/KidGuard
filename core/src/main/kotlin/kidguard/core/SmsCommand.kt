@@ -335,6 +335,16 @@ object PhoneNumbers {
         return if (digits.startsWith("82") && digits.length >= 11) "0" + digits.substring(2) else digits
     }
 
+    /** 보기 좋게: "01012345678" → "010-1234-5678", "0212345678" → "02-1234-5678". 모르는 형식은 그대로. */
+    fun format(number: String): String {
+        val d = normalize(number)
+        return when {
+            d.startsWith("02") && d.length in 9..10 -> "02-${d.substring(2, d.length - 4)}-${d.takeLast(4)}"
+            d.startsWith("0") && d.length in 10..11 -> "${d.take(3)}-${d.substring(3, d.length - 4)}-${d.takeLast(4)}"
+            else -> number.trim()
+        }
+    }
+
     fun same(a: String, b: String): Boolean {
         val na = normalize(a)
         return na.isNotEmpty() && na == normalize(b)

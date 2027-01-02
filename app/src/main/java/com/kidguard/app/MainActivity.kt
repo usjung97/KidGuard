@@ -156,6 +156,15 @@ class MainActivity : Activity() {
             addView(ui.fact("앱 버전", com.kidguard.ui.AppUpdater.installedVersionName(this@MainActivity)))
         })
 
+        if (store.parentNumbers.isNotEmpty()) {
+            addView(ui.sectionLabel("보호자 연락처"))
+            addView(ui.listCard(store.parentNumbers.mapIndexed { i, n ->
+                ui.row(if (store.parentNumbers.size > 1) "보호자 ${i + 1}" else "보호자", kidguard.core.PhoneNumbers.format(n), "전화 걸기", "📞", Tone.SUCCESS, Palette.PRIMARY) {
+                    openExternal(Intent(Intent.ACTION_DIAL, android.net.Uri.parse("tel:" + kidguard.core.PhoneNumbers.normalize(n))))
+                }
+            }))
+        }
+
         addView(ui.sectionLabel("보호자"))
         addView(ui.listCard(listOf(
             ui.row("보호자 설정", "보호자 앱의 6자리 코드로 엽니다", null, "🔐") { askGuardianCode() },
