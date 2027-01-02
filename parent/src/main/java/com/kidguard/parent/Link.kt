@@ -165,6 +165,18 @@ class ParentStore private constructor(
     fun appLabel(pkg: String) = (apps + exempts).firstOrNull { it.second == pkg }?.first ?: pkg.substringAfterLast('.')
     val exempts: List<Pair<String, String>> get() = reply("EXEMPTS")?.let { ReplyParser.apps(it.body) } ?: emptyList()
     val sites: List<String> get() = reply("SITES")?.let { ReplyParser.sites(it.body) } ?: emptyList()
+    /** 자녀 폰의 앱별 허용 사이트 (SITES APPS 답장과 앱별 ALLOW·DENY 답장으로 갱신). */
+    val appSites: kidguard.core.SiteRules get() = kidguard.core.SiteRules.parseApps(kidguard.core.DomainAllowlist(), reply("APP SITES")?.body.orEmpty())
+
+    /** 한 앱(또는 모든 앱)의 새 목록을 저장된 앱별 목록에 합친다. 답장에 없는 앱은 그대로 둔다. */
+    fun mergeAppSites(body: String, onlyPkg: String?, atMs: Long) {
+        val incoming = kidguard.core.SiteRules.parseApps(kidguard.core.DomainAllowlist(), body)
+        var merged = if (onlyPkg == null) incoming else appSites
+        if (onlyPkg != null) {
+            merged = merged.withApp(onlyPkg, incoming.forApp(onlyPkg)).withOwnOnly(onlyPkg, onlyPkg in incoming.ownOnly)
+        }
+        saveReply("APP SITES", merged.appsText(), atMs)
+    }
     val rules: List<String> get() = reply("RULES")?.let { ReplyParser.rules(it.body) } ?: emptyList()
 
     companion object {
@@ -356,8 +368,14 @@ object Link {
             // 규칙 추가·삭제 답장에는 새 목록이 들어 있다
             "RULE ADD", "RULE DEL" -> if (ReplyParser.rules(r.body).isNotEmpty() || r.body.contains("규칙 없음"))
                 store.saveReply("RULES", r.body.lines().filter { Regex("^\\d+\\)").containsMatchIn(it) || it.contains("규칙 없음") }.joinToString("\n"), now)
-            "ALLOW" -> if (r.body.startsWith("OK") && arg.isNotEmpty()) store.saveReply("SITES", (store.sites + arg).distinct().sorted().joinToString(", "), now)
-            "DENY" -> if (r.body.startsWith("OK") && arg.isNotEmpty()) store.saveReply("SITES", (store.sites - arg).joinToString(", ").ifEmpty { "없음" }, now)
+            // "ALLOW 주소 패키지" 는 앱별: 답장에 그 앱의 새 목록이 들어 있다
+            "ALLOW", "DENY" -> if (r.body.startsWith("OK") && arg.contains(' ')) store.mergeAppSites(r.body.removePrefix("OK").trim(), arg.substringAfter(' ').trim(), now)
+                else if (r.body.startsWith("OK") && arg.isNotEmpty()) {
+                    if (verb == "ALLOW") store.saveReply("SITES", (store.sites + arg).distinct().sorted().joinToString(", "), now)
+                    else store.saveReply("SITES", (store.sites - arg).joinToString(", ").ifEmpty { "없음" }, now)
+                }
+            "APP SITES" -> store.link.lastCommand?.split(' ')?.getOrNull(1)?.takeIf { it.uppercase() != "APPS" }
+                .let { pkg -> store.mergeAppSites(r.body, pkg, now) }
             "EXEMPT ADD" -> if (r.body.startsWith("필터 제외") && arg.isNotEmpty())
                 store.saveReply("EXEMPTS", (store.exempts.filter { it.second != arg } + (store.appLabel(arg) to arg)).joinToString("\n") { "${it.first}=${it.second}" }, now)
             "EXEMPT DEL" -> if (arg.isNotEmpty())

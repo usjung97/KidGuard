@@ -733,13 +733,58 @@ class MainActivity : Activity() {
         addView(ui.button("사이트 추가") { askAllow("") })
         addView(ui.button("목록 새로 받기", ButtonStyle.SECONDARY) { send("SITES") })
 
+        // 앱별 허용: 그 앱에서만 열리는 사이트
+        val apps = store.appSites
+        addView(ui.sectionLabel("앱별 허용 (그 앱에서만 열림)"))
+        addView(ui.listCard(apps.perApp.keys.sortedBy { store.appLabel(it) }.map { pkg ->
+            ui.row(store.appLabel(pkg), apps.forApp(pkg).all.joinToString(", ").take(60) + if (pkg in apps.ownOnly) " · 자기 목록만" else "",
+                "${apps.forApp(pkg).all.size}개", "📱") { nav.push(appSitesScreen(pkg)) }
+        } + ui.row("앱 추가", if (store.apps.isEmpty()) "먼저 금융·결제 앱 화면에서 앱 목록을 받아 주세요" else "앱을 골라 그 앱에만 허용할 사이트를 넣습니다", null, "➕") {
+            if (store.apps.isEmpty()) { send("APPLIST"); return@row }
+            android.app.AlertDialog.Builder(this@MainActivity).setTitle("어느 앱에 허용할까요?")
+                .setItems(store.apps.map { it.first }.toTypedArray()) { _, i -> nav.push(appSitesScreen(store.apps[i].second)) }
+                .setNegativeButton("취소", null).show()
+        }))
+        addView(ui.button("앱별 목록 새로 받기", ButtonStyle.SECONDARY) { send("SITES APPS") })
+
         addView(ui.sectionLabel("최근 막힌 사이트"))
-        val blocked = store.reply("BLOCKED")?.let { ReplyParser.blocked(it.body) }
+        val blocked = store.reply("BLOCKED")?.let { ReplyParser.blockedByApp(it.body) }
         if (blocked.isNullOrEmpty()) addView(ui.caption("앱이 안 될 때, 어떤 주소가 막혔는지 받아 볼 수 있습니다.").apply { setPadding(ui.dp(4), 0, 0, 0) })
-        else addView(ui.listCard(blocked.take(10).map { (name, count) ->
-            ui.row(name, "${count}번 막힘", "허용", "⛔", Tone.NEUTRAL, Palette.PRIMARY) { askAllow(name) }
+        else addView(ui.listCard(blocked.take(12).map { b ->
+            ui.row(b.host, (b.pkg?.let { store.appLabel(it) } ?: "앱 미상") + " · ${b.count}번 막힘", "허용", "⛔", Tone.NEUTRAL, Palette.PRIMARY) {
+                val pkg = b.pkg
+                if (pkg == null) askAllow(b.host)
+                else android.app.AlertDialog.Builder(this@MainActivity).setTitle("${b.host} 허용")
+                    .setItems(arrayOf("${store.appLabel(pkg)}에만 허용", "모든 앱에 허용")) { _, i -> if (i == 0) send("ALLOW ${b.host} $pkg") else askAllow(b.host) }
+                    .setNegativeButton("취소", null).show()
+            }
         }))
         addView(ui.button("막힌 사이트 받아 오기", ButtonStyle.SECONDARY) { send("BLOCKED") })
+    }
+
+    /** 한 앱의 앱별 허용 사이트 (자녀 폰에 ALLOW·DENY 주소 패키지를 보낸다). */
+    internal fun appSitesScreen(pkg: String): Screen = Screen(store.appLabel(pkg), "이 앱에서만 열리는 사이트") {
+        val apps = store.appSites
+        val list = apps.forApp(pkg).all.toList()
+        addView(ui.notice("여기 넣은 사이트는 이 앱에서만 열립니다. 예: 카카오톡에 카카오 주소만 넣으면 채팅방의 유튜브 링크는 열리지 않습니다.", Tone.NEUTRAL, "ℹ️"))
+        pendingOrLastReply(this)
+        addView(ui.listCard(listOf(
+            ui.row("자기 목록만", "켜면 모든 앱 공통 사이트도 이 앱에서는 막힙니다", if (pkg in apps.ownOnly) "켜짐" else "꺼짐", "🔒", Tone.INFO, Palette.PRIMARY) {
+                send("SITES $pkg ${if (pkg in apps.ownOnly) "ALL" else "ONLY"}")
+            },
+        )))
+        addView(ui.sectionLabel("허용한 사이트 ${list.size}개"))
+        if (list.isEmpty()) addView(ui.notice("아직 없습니다. 허용 사이트 화면의 '최근 막힌 사이트'에서 이 앱의 주소를 고르거나 직접 넣으세요.", Tone.NEUTRAL))
+        else addView(ui.listCard(list.map { d ->
+            ui.row(d, null, "빼기", "🌐", Tone.INFO, Tone.DANGER.fg) { send("DENY $d $pkg") }
+        }))
+        addView(ui.button("사이트 추가") {
+            Dialogs.input(this@MainActivity, "이 앱에만 허용", "주소만 넣으세요 (예: kakao.com)", "kakao.com", "", InputType.TYPE_TEXT_VARIATION_URI, "허용") { v ->
+                val d = Domains.normalize(v.removePrefix("https://").removePrefix("http://").substringBefore('/'))
+                if (d == null) Dialogs.info(this@MainActivity, "주소를 확인해 주세요", "kakao.com 처럼 사이트 주소만 넣어 주세요.") else send("ALLOW $d $pkg")
+            }
+        })
+        addView(ui.button("이 앱 목록 새로 받기", ButtonStyle.SECONDARY) { send("SITES $pkg") })
     }
 
     private fun askAllow(initial: String) {

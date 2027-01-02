@@ -21,9 +21,15 @@ sealed class Command(val verb: String) {
     data object Lock : Command("LOCK")
     data class OpenInternet(val minutes: Int) : Command("OPEN")
     data object CloseInternet : Command("CLOSE")
-    data class AllowDomain(val domain: String) : Command("ALLOW")
-    data class DenyDomain(val domain: String) : Command("DENY")
+    /** 사이트 허용 / 허용 취소. [pkg] 가 있으면 그 앱에만 (앱별 허용), 없으면 모든 앱 공통. */
+    data class AllowDomain(val domain: String, val pkg: String? = null) : Command("ALLOW")
+    data class DenyDomain(val domain: String, val pkg: String? = null) : Command("DENY")
     data object Sites : Command("SITES")
+    /**
+     * 앱별 허용 사이트: [pkg] 가 null 이면 모든 앱의 목록("SITES APPS"), 아니면 그 앱의 목록("SITES 패키지").
+     * [ownOnly] 가 있으면 그 앱이 공통 목록도 쓸지 바꾼다 ("SITES 패키지 ONLY" / "SITES 패키지 ALL").
+     */
+    data class AppSites(val pkg: String?, val ownOnly: Boolean? = null) : Command("APP SITES")
     /**
      * 알람 울리기: [seconds] 초 동안 [mode] (소리·진동·둘 다). "RING" 만 보내면 30초 동안 소리.
      * 예: "RING 60 VIBRATE", "RING 10 BOTH".
@@ -99,7 +105,14 @@ sealed class Command(val verb: String) {
             return when (verb) {
                 "LOCK" -> noArg(Lock)
                 "CLOSE" -> noArg(CloseInternet)
-                "SITES" -> noArg(Sites)
+                "SITES" -> when {
+                    args.isEmpty() -> Sites
+                    args.size == 1 && args[0].uppercase() == "APPS" -> AppSites(null)
+                    args.size == 1 && Packages.isValid(args[0]) -> AppSites(args[0])
+                    args.size == 2 && Packages.isValid(args[0]) && args[1].uppercase() == "ONLY" -> AppSites(args[0], true)
+                    args.size == 2 && Packages.isValid(args[0]) && args[1].uppercase() == "ALL" -> AppSites(args[0], false)
+                    else -> null
+                }
                 "RING" -> parseRing(args)
                 "STATUS" -> noArg(Status)
                 "UPDATE" -> noArg(Update)
@@ -108,8 +121,15 @@ sealed class Command(val verb: String) {
                 "OPEN" -> minutes(1..MAX_OPEN_MINUTES)?.let { OpenInternet(it) }
                 "BONUS" -> minutes(0..MAX_BONUS_MINUTES)?.let { Bonus(it) }
                 "PAUSE" -> minutes(0..MAX_PAUSE_MINUTES)?.let { Pause(it) }
-                "ALLOW" -> args.singleOrNull()?.let { Domains.normalize(it) }?.let { AllowDomain(it) }
-                "DENY" -> args.singleOrNull()?.let { Domains.normalize(it) }?.let { DenyDomain(it) }
+                "ALLOW", "DENY" -> {
+                    val d = args.firstOrNull()?.let { Domains.normalize(it) }
+                    val pkg = args.getOrNull(1)?.takeIf { Packages.isValid(it) }
+                    when {
+                        d == null || args.size > 2 || (args.size == 2 && pkg == null) -> null
+                        verb == "ALLOW" -> AllowDomain(d, pkg)
+                        else -> DenyDomain(d, pkg)
+                    }
+                }
                 "REPORT" -> args.singleOrNull()?.let { a ->
                     if (a.uppercase() == "OFF") Report(-1)
                     else Regex("^(\\d{1,2}):(\\d{2})$").matchEntire(a)?.destructured
@@ -243,7 +263,7 @@ object SmsGate {
     val HELP = """
         KG <OTP코드>: 관리 모드 열기(15분)
         OPEN 분 / CLOSE: 인터넷 전체 허용/닫기
-        ALLOW 도메인 / DENY 도메인 / SITES
+        ALLOW 도메인 [패키지] / DENY 도메인 [패키지] / SITES [패키지|APPS]
         BONUS 분 / PAUSE 분 (0=취소)
         RULES / RULE ADD 규칙 / RULE DEL 번호
         REPORT HH:MM|OFF / STATUS / LOCK

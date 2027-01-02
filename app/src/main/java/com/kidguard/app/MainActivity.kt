@@ -498,13 +498,68 @@ class MainActivity : Activity() {
                 }
             }
         }))
-        addView(ui.button("사이트 추가") { askAddSite("") })
+        addView(ui.button("사이트 추가 (모든 앱)") { askAddSite("") })
 
-        val blocked = FilterVpnService.recentBlocked().take(10)
+        // 앱별 허용: 그 앱에서만 열리는 사이트 (예: 카카오톡 → kakao.com, 유튜브 앱 → youtube.com)
+        val rules = store.siteRules()
+        addView(ui.sectionLabel("앱별 허용 (그 앱에서만 열림)"))
+        addView(ui.listCard(rules.perApp.keys.sortedBy { Apps.label(this@MainActivity, it) }.map { pkg ->
+            ui.row(Apps.label(this@MainActivity, pkg), rules.forApp(pkg).all.joinToString(", ").take(60) + if (pkg in rules.ownOnly) " · 자기 목록만" else "",
+                "${rules.forApp(pkg).all.size}개", "📱") { nav.push(appSitesScreen(pkg)) }
+        } + ui.row("앱 추가", "앱을 골라 그 앱에만 허용할 사이트를 넣습니다", null, "➕") { pickAppForSites() }))
+
+        val blocked = FilterVpnService.recentBlockedByApp().take(12)
         if (blocked.isNotEmpty()) {
             addView(ui.sectionLabel("최근 막힌 사이트 (눌러서 허용)"))
-            addView(ui.listCard(blocked.map { (name, count) ->
-                ui.row(name, "${count}번 막힘", "허용", "⛔", Tone.NEUTRAL, Palette.PRIMARY) { askAddSite(name) }
+            addView(ui.listCard(blocked.map { b ->
+                ui.row(b.host, (b.pkg?.let { Apps.label(this@MainActivity, it) } ?: "앱 미상") + " · ${b.count}번 막힘", "허용", "⛔", Tone.NEUTRAL, Palette.PRIMARY) {
+                    val pkg = b.pkg
+                    if (pkg == null) askAddSite(b.host)
+                    else android.app.AlertDialog.Builder(this@MainActivity).setTitle("${b.host} 허용")
+                        .setItems(arrayOf("${Apps.label(this@MainActivity, pkg)}에만 허용", "모든 앱에 허용")) { _, i ->
+                            if (i == 0) { Dialogs.result(this@MainActivity, "앱별 허용", listOf("✓ " + SiteEdits.allowForApp(this@MainActivity, b.host, pkg).lineSequence().first() + ": ${b.host} → ${Apps.label(this@MainActivity, pkg)}")); nav.refresh() }
+                            else askAddSite(b.host)
+                        }.setNegativeButton("취소", null).show()
+                }
+            }))
+        }
+    }
+
+    private fun pickAppForSites() {
+        val apps = Apps.launchable(this)
+        android.app.AlertDialog.Builder(this).setTitle("어느 앱에 허용할까요?")
+            .setItems(apps.map { it.first }.toTypedArray()) { _, i -> nav.push(appSitesScreen(apps[i].second)) }
+            .setNegativeButton("취소", null).show()
+    }
+
+    /** 한 앱의 앱별 허용 사이트. */
+    internal fun appSitesScreen(pkg: String): Screen = Screen(Apps.label(this, pkg), "이 앱에서만 열리는 사이트") {
+        val rules = store.siteRules()
+        val list = rules.forApp(pkg).all.toList()
+        addView(ui.notice("여기 넣은 사이트는 이 앱에서만 열립니다. 예를 들어 카카오톡에 카카오 주소만 넣고 youtube.com 을 공통 목록에 두지 않으면, 채팅방의 유튜브 링크는 열리지 않습니다.", Tone.NEUTRAL, "ℹ️"))
+        addView(ui.listCard(listOf(
+            ui.row("자기 목록만", "켜면 모든 앱 공통 사이트도 이 앱에서는 막힙니다", if (pkg in rules.ownOnly) "켜짐" else "꺼짐", "🔒", Tone.INFO, Palette.PRIMARY) {
+                if (list.isEmpty()) { Dialogs.toast(this@MainActivity, "먼저 사이트를 넣어 주세요"); return@row }
+                store.saveAppSites(rules.withOwnOnly(pkg, pkg !in rules.ownOnly)); nav.refresh(force = true)
+            },
+        )))
+        addView(ui.sectionLabel("허용한 사이트 ${list.size}개"))
+        if (list.isEmpty()) addView(ui.notice("아직 없습니다. '최근 막힌 사이트'에서 이 앱의 주소를 고르거나 직접 넣으세요.", Tone.NEUTRAL))
+        else addView(ui.listCard(list.map { d ->
+            ui.row(d, null, "빼기", "🌐", Tone.INFO, Tone.DANGER.fg) { SiteEdits.denyForApp(this@MainActivity, d, pkg); nav.refresh(force = true) }
+        }))
+        addView(ui.button("사이트 추가") {
+            Dialogs.input(this@MainActivity, "이 앱에만 허용", "주소만 넣으세요 (예: kakao.com)", "kakao.com", "", InputType.TYPE_TEXT_VARIATION_URI, "허용") { v ->
+                val d = Domains.normalize(v.removePrefix("https://").removePrefix("http://").substringBefore('/'))
+                if (d == null) Dialogs.info(this@MainActivity, "주소를 확인해 주세요", "kakao.com 처럼 사이트 주소만 넣어 주세요.")
+                else { SiteEdits.allowForApp(this@MainActivity, d, pkg); nav.refresh(force = true) }
+            }
+        })
+        val mine = FilterVpnService.recentBlockedByApp().filter { it.pkg == pkg }.take(10)
+        if (mine.isNotEmpty()) {
+            addView(ui.sectionLabel("이 앱에서 최근 막힌 사이트"))
+            addView(ui.listCard(mine.map { b ->
+                ui.row(b.host, "${b.count}번 막힘", "허용", "⛔", Tone.NEUTRAL, Palette.PRIMARY) { SiteEdits.allowForApp(this@MainActivity, b.host, pkg); nav.refresh(force = true) }
             }))
         }
     }
@@ -878,6 +933,10 @@ class MainActivity : Activity() {
     internal fun advancedScreen(): Screen = Screen("고급 설정", "VPN 락다운, 권한, 시험용 기능") {
         val usage = UsageReader.hasAccess(this@MainActivity)
         addView(ui.listCard(listOf(
+            // 앱별 허용이 실제 폰에서 되는지: DNS 질의를 보낸 앱을 알아내는 비율 (검증 2-5)
+            ui.row("앱 구분 시험", FilterVpnService.Stats.text(), if (FilterVpnService.Stats.probe) "켜짐" else "꺼짐", "🔍", Tone.NEUTRAL, Palette.PRIMARY) {
+                FilterVpnService.Stats.probe = !FilterVpnService.Stats.probe; nav.refresh(force = true)
+            },
             ui.row("VPN 락다운", "필터가 꺼지면 인터넷을 모두 막습니다", if (store.lockdown) "켜짐" else "꺼짐", "🔐",
                 if (store.lockdown) Tone.SUCCESS else Tone.NEUTRAL, Palette.PRIMARY) {
                 Dialogs.confirm(this@MainActivity, "VPN 락다운 ${if (store.lockdown) "끄기" else "켜기"}",

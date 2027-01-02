@@ -244,6 +244,14 @@ class Store private constructor(private val prefs: SharedPreferences) {
         allowlistVersion++
     }
 
+    /** 공통 목록 + 앱별 허용 사이트 (앱별은 "패키지=도메인,…" 줄로 저장). 예전 버전의 목록은 그대로 공통 목록. */
+    fun siteRules(): kidguard.core.SiteRules = kidguard.core.SiteRules.parseApps(allowlist(), prefs.getString("app_sites", "")!!)
+
+    fun saveAppSites(rules: kidguard.core.SiteRules) {
+        prefs.edit().putString("app_sites", rules.appsText()).apply()
+        allowlistVersion++
+    }
+
     fun isOpen(now: Long = System.currentTimeMillis()) = openUntil > now
     val isConfigured get() = secret != null && parentNumbers.isNotEmpty()
 

@@ -4,7 +4,6 @@ import android.content.Intent
 import android.net.VpnService
 import android.os.ParcelFileDescriptor
 import android.util.Log
-import kidguard.core.DomainAllowlist
 import kidguard.core.Dns
 import kidguard.core.UdpPacket
 import java.io.FileInputStream
@@ -30,8 +29,10 @@ class FilterVpnService : VpnService() {
     private var worker: Thread? = null
     private val pool = Executors.newFixedThreadPool(4)
 
-    @Volatile private var allow = DomainAllowlist()
+    @Volatile private var rules = kidguard.core.SiteRules()
     @Volatile private var allowVersion = -1
+    /** UID → 패키지 이름 (앱별 허용 판단용, 캐시). */
+    private val uidPackages = java.util.concurrent.ConcurrentHashMap<Int, Set<String>>()
 
     override fun onCreate() { super.onCreate(); running = this; Remote.start(this); RemoteService.update(this) }
 
@@ -95,17 +96,47 @@ class FilterVpnService : VpnService() {
         val question = Dns.parseQuestion(pkt.payload) ?: return
         val store = Store.get(this)
         if (allowVersion != Store.allowlistVersion) {
-            allow = store.allowlist(); allowVersion = Store.allowlistVersion
+            rules = store.siteRules(); allowVersion = Store.allowlistVersion
         }
+        // 어느 앱의 질의인지 (앱별 허용). 모르면 null: 공통 목록과 모든 앱별 목록으로 판단한다.
+        val packages = if (rules.perApp.isEmpty() && !Stats.probe) null else ownerPackages(pkt)
         // OPEN(인터넷 전체 허용)이면 모두 통과, 시간제한으로 인터넷 차단 중이면 허용 도메인도 막음.
-        val permitted = store.isOpen() || (!store.internetBlocked && allow.isAllowed(question.name))
-        Log.d(TAG, "dns ${question.name} -> ${if (permitted) "allow" else "block"}")
-        if (!permitted) recordBlocked(question.name)
+        val permitted = store.isOpen() || (!store.internetBlocked && rules.isAllowed(question.name, packages))
+        Log.d(TAG, "dns ${question.name} app=${packages ?: "?"} -> ${if (permitted) "allow" else "block"}")
+        if (!permitted) recordBlocked(question.name, packages?.minOrNull())
 
         val answer = if (permitted) forward(pkt.payload, store.upstreamDns) else Dns.nxdomain(pkt.payload)
         answer ?: return
         val reply = UdpPacket.build(pkt.dstIp, pkt.srcIp, pkt.dstPort, pkt.srcPort, answer)
         synchronized(output) { output.write(reply) }
+    }
+
+    /**
+     * DNS 질의를 보낸 앱의 패키지들. Android 10+ 의 getConnectionOwnerUid 를 쓴다.
+     * 시스템 DNS 리졸버가 대신 보낸 질의는 앱을 알 수 없어 null (검증 2-5 로 실기기에서 얼마나 되는지 본다).
+     */
+    private fun ownerPackages(pkt: UdpPacket): Set<String>? {
+        val uid = runCatching {
+            getSystemService(android.net.ConnectivityManager::class.java).getConnectionOwnerUid(
+                android.system.OsConstants.IPPROTO_UDP,
+                java.net.InetSocketAddress(InetAddress.getByAddress(pkt.srcIp), pkt.srcPort),
+                java.net.InetSocketAddress(InetAddress.getByAddress(pkt.dstIp), pkt.dstPort),
+            )
+        }.getOrDefault(android.os.Process.INVALID_UID)
+        // 0(root), 1000(system), 1051(dns) 등 앱이 아닌 UID는 "모름"으로 본다
+        if (uid < android.os.Process.FIRST_APPLICATION_UID) { Stats.unknown++; Stats.lastUnknownUid = uid; return null }
+        Stats.known++
+        return uidPackages.getOrPut(uid) { packageManager.getPackagesForUid(uid)?.toSet().orEmpty() }
+    }
+
+    /** 앱 구분 시험 결과 (고급 설정에 보임). */
+    object Stats {
+        @Volatile var known = 0
+        @Volatile var unknown = 0
+        @Volatile var lastUnknownUid = 0
+        /** 앱별 허용이 없어도 앱 구분을 시험한다 (고급 설정). */
+        @Volatile var probe = false
+        fun text() = if (known + unknown == 0) "아직 없음" else "앱을 알아낸 질의 $known · 모른 질의 $unknown" + (if (unknown > 0) " (UID $lastUnknownUid)" else "")
     }
 
     private fun forward(query: ByteArray, upstream: String): ByteArray? = try {
@@ -140,14 +171,20 @@ class FilterVpnService : VpnService() {
     companion object {
         @Volatile var running: FilterVpnService? = null
 
-        /** 최근 차단된 이름과 횟수 (BLOCKED 명령용, 메모리에만). */
-        private val blocked = object : LinkedHashMap<String, Int>(64, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Int>?) = size > 40
+        /** 최근 차단된 (이름, 앱) 과 횟수 (BLOCKED 명령용, 메모리에만). 앱을 모르면 앱은 "". */
+        private val blocked = object : LinkedHashMap<Pair<String, String>, Int>(64, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<String, String>, Int>?) = size > 40
         }
 
-        private fun recordBlocked(name: String) = synchronized(blocked) { blocked[name] = (blocked[name] ?: 0) + 1 }
+        private fun recordBlocked(name: String, pkg: String?) = synchronized(blocked) {
+            val k = name to pkg.orEmpty(); blocked[k] = (blocked[k] ?: 0) + 1
+        }
 
-        fun recentBlocked(): List<Pair<String, Int>> = synchronized(blocked) { blocked.entries.map { it.key to it.value } }.reversed()
+        fun recentBlocked(): List<Pair<String, Int>> = recentBlockedByApp().map { it.host to it.count }
+
+        fun recentBlockedByApp(): List<kidguard.core.ReplyParser.Blocked> = synchronized(blocked) {
+            blocked.entries.map { kidguard.core.ReplyParser.Blocked(it.key.first, it.key.second.ifEmpty { null }, it.value) }
+        }.reversed()
         private const val TAG = "KidGuard"
         private const val TUN_ADDR = "10.111.0.2"
         private const val FAKE_DNS = "10.111.0.1"

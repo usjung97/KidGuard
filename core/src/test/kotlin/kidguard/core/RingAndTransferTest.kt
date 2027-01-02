@@ -150,3 +150,71 @@ class NumberChangeTest {
         assertEquals("010-5555-6666", KidStatus.parse("[KidGuard] 폰시각 10:00 | DO=예 | 번호 010-5555-6666")?.phone)
     }
 }
+
+class SiteRulesTest {
+    private val kakao = "com.kakao.talk"
+    private val yt = "com.google.android.youtube"
+    private val rules = SiteRules(
+        DomainAllowlist(listOf("ebs.co.kr")),
+        mapOf(kakao to DomainAllowlist(listOf("kakao.com", "kakaocdn.net")), yt to DomainAllowlist(listOf("youtube.com", "googlevideo.com"))),
+    )
+
+    @Test fun `common list works as before for every app`() {
+        val one = SiteRules(DomainAllowlist(listOf("ebs.co.kr")))
+        for (pk in listOf(null, emptySet(), setOf("x.y"))) {
+            assertTrue(one.isAllowed("www.ebs.co.kr", pk))
+            assertTrue(!one.isAllowed("youtube.com", pk))
+        }
+    }
+
+    @Test fun `per app lists only open for that app`() {
+        assertEquals(SiteRules.Via.APP, rules.decide("talk.kakao.com", setOf(kakao)))
+        assertEquals(SiteRules.Via.NONE, rules.decide("www.youtube.com", setOf(kakao)))   // 카카오톡 링크로는 유튜브가 안 열림
+        assertEquals(SiteRules.Via.APP, rules.decide("www.youtube.com", setOf(yt)))
+        assertEquals(SiteRules.Via.COMMON, rules.decide("ebs.co.kr", setOf(kakao)))
+        assertEquals(SiteRules.Via.NONE, rules.decide("kakao.com", setOf("com.android.chrome")))
+        // shared UID: 하나라도 허용하면 통과
+        assertEquals(SiteRules.Via.APP, rules.decide("youtube.com", setOf(kakao, yt)))
+    }
+
+    @Test fun `unknown app falls back to any list`() {
+        assertEquals(SiteRules.Via.UNKNOWN_APP, rules.decide("youtube.com", null))
+        assertEquals(SiteRules.Via.COMMON, rules.decide("ebs.co.kr", null))
+        assertEquals(SiteRules.Via.NONE, rules.decide("naver.com", null))
+    }
+
+    @Test fun `own list only skips the common list`() {
+        val r = rules.withOwnOnly(kakao, true)
+        assertEquals(SiteRules.Via.NONE, r.decide("ebs.co.kr", setOf(kakao)))
+        assertEquals(SiteRules.Via.APP, r.decide("kakao.com", setOf(kakao)))
+        assertEquals(SiteRules.Via.COMMON, r.decide("ebs.co.kr", setOf(yt)))
+    }
+
+    @Test fun `apps text round trips`() {
+        val r = rules.withOwnOnly(kakao, true)
+        val back = SiteRules.parseApps(DomainAllowlist(), r.appsText())
+        assertEquals(r.perApp.mapValues { it.value.all }, back.perApp.mapValues { it.value.all })
+        assertEquals(setOf(kakao), back.ownOnly)
+        assertTrue(r.withApp(kakao, DomainAllowlist()).perApp[kakao] == null)
+    }
+
+    @Test fun `site commands with an app`() {
+        fun p(s: String) = Command.parse(s.split(" "))
+        assertEquals(Command.AllowDomain("kakao.com", kakao), p("ALLOW kakao.com com.kakao.talk"))
+        assertEquals(Command.AllowDomain("kakao.com"), p("ALLOW kakao.com"))
+        assertEquals(Command.DenyDomain("kakao.com", kakao), p("DENY kakao.com com.kakao.talk"))
+        assertNull(p("ALLOW kakao.com notapackage"))
+        assertEquals(Command.Sites, p("SITES"))
+        assertEquals(Command.AppSites(null), p("SITES APPS"))
+        assertEquals(Command.AppSites(kakao), p("SITES com.kakao.talk"))
+        assertEquals(Command.AppSites(kakao, true), p("SITES com.kakao.talk ONLY"))
+        assertEquals("APP SITES", ReplyParser.parse("[KidGuard] APP SITES: com.kakao.talk=kakao.com").verb)
+    }
+
+    @Test fun `blocked lines carry the app`() {
+        val b = ReplyParser.blockedByApp("kakaocdn.net @com.kakao.talk (12)\nyoutube.com (3)")
+        assertEquals(ReplyParser.Blocked("kakaocdn.net", kakao, 12), b[0])
+        assertEquals(ReplyParser.Blocked("youtube.com", null, 3), b[1])
+        assertEquals(listOf("kakaocdn.net" to 12, "youtube.com" to 3), ReplyParser.blocked("kakaocdn.net @com.kakao.talk (12)\nyoutube.com (3)"))
+    }
+}

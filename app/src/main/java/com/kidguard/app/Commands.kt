@@ -28,8 +28,16 @@ object Commands {
             Command.Lock -> { policy.lockNow(); "화면 잠금" }
             is Command.OpenInternet -> { InternetGate.open(context, command.minutes); "OK ${command.minutes}분" }
             Command.CloseInternet -> { InternetGate.close(context); "OK" }
-            is Command.AllowDomain -> store.allowlist().let { it.add(command.domain); store.saveAllowlist(it); "OK" }
-            is Command.DenyDomain -> store.allowlist().let { it.remove(command.domain); store.saveAllowlist(it); "OK" }
+            is Command.AllowDomain -> command.pkg?.let { SiteEdits.allowForApp(context, command.domain, it) }
+                ?: store.allowlist().let { it.add(command.domain); store.saveAllowlist(it); "OK" }
+            is Command.DenyDomain -> command.pkg?.let { SiteEdits.denyForApp(context, command.domain, it) }
+                ?: store.allowlist().let { it.remove(command.domain); store.saveAllowlist(it); "OK" }
+            is Command.AppSites -> {
+                val pkg = command.pkg
+                val only = command.ownOnly
+                if (pkg != null && only != null) store.saveAppSites(store.siteRules().withOwnOnly(pkg, only))
+                SiteEdits.appsText(context, pkg)
+            }
             is Command.Ring -> Ringer.start(context, command.seconds, command.mode)
             Command.RingStop -> Ringer.stop()
             Command.Status -> StatusReport.text(context)
@@ -67,8 +75,9 @@ object Commands {
                 }
             }
             Command.AppList -> Apps.listText(context)
-            Command.Blocked -> FilterVpnService.recentBlocked().take(15)
-                .joinToString("\n") { (n, c) -> "$n ($c)" }.ifEmpty { "최근 차단 없음 (VPN이 꺼져 있거나 재시작 직후)" }
+            // 앱을 알면 "주소 @패키지 (횟수)" (문자가 너무 길지 않게 12개까지)
+            Command.Blocked -> FilterVpnService.recentBlockedByApp().take(12)
+                .joinToString("\n") { b -> b.host + (b.pkg?.let { " @$it" } ?: "") + " (${b.count})" }.ifEmpty { "최근 차단 없음 (VPN이 꺼져 있거나 재시작 직후)" }
             is Command.Accounts -> policy.openAccounts(command.minutes)
             is Command.Suspend -> policy.suspend(command.minutes).first()
             Command.Resume -> policy.resume().let { log ->

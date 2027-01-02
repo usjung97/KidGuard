@@ -145,7 +145,7 @@ object ReplyParser {
     data class Reply(val verb: String?, val body: String)
 
     private val VERBS = listOf(
-        "RULE ADD", "RULE DEL", "EXEMPT ADD", "EXEMPT DEL", "MASTER NEW", "MASTER OFF", "RECOVER CANCEL", "RING STOP", "PARENT ADD", "PARENT DEL", "PARENTS",
+        "APP SITES", "RULE ADD", "RULE DEL", "EXEMPT ADD", "EXEMPT DEL", "MASTER NEW", "MASTER OFF", "RECOVER CANCEL", "RING STOP", "PARENT ADD", "PARENT DEL", "PARENTS",
         "LOCK", "OPEN", "CLOSE", "ALLOW", "DENY", "SITES", "RING", "STATUS", "RELEASE", "BONUS", "PAUSE",
         "RULES", "REPORT", "EXEMPTS", "APPLIST", "BLOCKED", "ACCOUNTS", "SUSPEND", "RESUME", "RECOVER", "UPDATE",
     )
@@ -160,7 +160,7 @@ object ReplyParser {
     val NAMES = mapOf(
         "OPEN" to "인터넷 열기", "CLOSE" to "인터넷 닫기", "BONUS" to "시간 더 주기", "PAUSE" to "지금 잠그기",
         "RING" to "알람 울리기", "RING STOP" to "알람 멈추기", "PARENT ADD" to "보호자 번호 추가", "PARENT DEL" to "보호자 번호 지우기", "PARENTS" to "보호자 번호 목록", "LOCK" to "화면 끄기", "STATUS" to "상태 확인", "RULES" to "규칙 목록",
-        "RULE ADD" to "규칙 추가", "RULE DEL" to "규칙 지우기", "SITES" to "허용 사이트 목록", "ALLOW" to "사이트 허용",
+        "RULE ADD" to "규칙 추가", "RULE DEL" to "규칙 지우기", "SITES" to "허용 사이트 목록", "APP SITES" to "앱별 허용 사이트", "ALLOW" to "사이트 허용",
         "DENY" to "사이트 허용 취소", "BLOCKED" to "막힌 사이트", "EXEMPTS" to "필터 제외 앱 목록",
         "EXEMPT ADD" to "필터에서 빼기", "EXEMPT DEL" to "다시 필터 적용", "APPLIST" to "앱 목록",
         "ACCOUNTS" to "계정 추가 허용", "SUSPEND" to "보호 잠시 끄기", "RESUME" to "보호 다시 켜기",
@@ -253,7 +253,14 @@ object ReplyParser {
     }
 
     /** "youtube.com (3)" 줄들 → (주소, 횟수). */
-    fun blocked(body: String): List<Pair<String, Int>> = body.lines().mapNotNull { line ->
-        Regex("^(\\S+)\\s*\\((\\d+)\\)$").find(line.trim())?.let { it.groupValues[1] to it.groupValues[2].toInt() }
+    fun blocked(body: String): List<Pair<String, Int>> = blockedByApp(body).map { it.host to it.count }
+
+    data class Blocked(val host: String, val pkg: String?, val count: Int)
+
+    /** "kakaocdn.net @com.kakao.talk (12)" 줄들 (앱을 모르면 @ 없음). */
+    fun blockedByApp(body: String): List<Blocked> = body.lines().mapNotNull { line ->
+        Regex("^(\\S+)(?:\\s+@(\\S+))?\\s*\\((\\d+)\\)$").find(line.trim())?.let {
+            Blocked(it.groupValues[1], it.groupValues[2].ifEmpty { null }, it.groupValues[3].toInt())
+        }
     }
 }

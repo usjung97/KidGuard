@@ -133,6 +133,27 @@ class ChildScreensTest {
         org.junit.Assert.assertEquals(Recovery.Phase.NONE, Recovery.phase(ctx))
     }
 
+    @Test fun perAppSites() {
+        configure()
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        SiteEdits.allowForApp(ctx, "kakao.com", "com.kakao.talk")
+        SiteEdits.allowForApp(ctx, "kakaocdn.net", "com.kakao.talk")
+        SiteEdits.allowForApp(ctx, "youtube.com", "com.google.android.youtube")
+        val rules = store.siteRules()
+        org.junit.Assert.assertTrue(rules.isAllowed("talk.kakao.com", setOf("com.kakao.talk")))
+        org.junit.Assert.assertFalse(rules.isAllowed("www.youtube.com", setOf("com.kakao.talk")))
+        // 예전 공통 목록은 그대로
+        org.junit.Assert.assertEquals(store.allowlist().all, rules.common.all)
+        // 문자 명령
+        val r = Commands.execute(ctx, kidguard.core.Command.AppSites(null), "010") {}
+        org.junit.Assert.assertTrue(r.contains("com.kakao.talk=kakao.com,kakaocdn.net"))
+        Commands.execute(ctx, kidguard.core.Command.AppSites("com.kakao.talk", true), "010") {}
+        org.junit.Assert.assertTrue("com.kakao.talk" in store.siteRules().ownOnly)
+        val a = launch()
+        a.nav.push(a.sitesScreen()); Shot.screen(a, "child-38-sites-per-app")
+        a.nav.push(a.appSitesScreen("com.kakao.talk")); Shot.screen(a, "child-37-app-sites")
+    }
+
     @Test fun oldWaitingRequestsAreMigrated() {
         configure()
         val ctx = org.robolectric.RuntimeEnvironment.getApplication()

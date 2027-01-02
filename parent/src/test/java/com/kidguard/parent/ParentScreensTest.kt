@@ -134,6 +134,22 @@ class ParentScreensTest {
         a.nav.push(a.parentNumberScreen()); Shot.screen(a, "parent-37-parent-number")
     }
 
+    @Test fun perAppSites() {
+        configure()
+        store.link = store.link.copy(lastCommand = "SITES APPS")
+        Link.onReply(app, "[KidGuard] APP SITES: com.kakao.talk!=kakao.com,kakaocdn.net\ncom.google.android.youtube=youtube.com,googlevideo.com")
+        org.junit.Assert.assertEquals(setOf("com.kakao.talk"), store.appSites.ownOnly)
+        // 앱별 ALLOW 답장은 그 앱의 목록만 바꾼다
+        store.link = store.link.copy(lastCommand = "ALLOW ytimg.com com.google.android.youtube")
+        Link.onReply(app, "[KidGuard] ALLOW: OK\ncom.google.android.youtube=googlevideo.com,youtube.com,ytimg.com")
+        org.junit.Assert.assertEquals(3, store.appSites.forApp("com.google.android.youtube").all.size)
+        org.junit.Assert.assertEquals(2, store.appSites.forApp("com.kakao.talk").all.size)
+        store.saveReply("BLOCKED", "i.ytimg.com @com.kakao.talk (4)\nkakaocdn.net @com.kakao.talk (12)\nnaver.com (2)", System.currentTimeMillis())
+        val a = launch()
+        a.nav.push(a.sitesScreen()); Shot.screen(a, "parent-39-sites-per-app")
+        a.nav.push(a.appSitesScreen("com.kakao.talk")); Shot.screen(a, "parent-38-app-sites")
+    }
+
     @Test fun receivedCodes() {
         configure()
         val codes = kidguard.core.MasterCodes.generate().first
