@@ -957,7 +957,7 @@ class MainActivity : Activity() {
             addView(ui.button("완전 해제 (관리 권한까지 삭제)", ButtonStyle.DANGER) {
                 Dialogs.confirm(this@MainActivity, "완전 해제",
                     "관리 권한까지 지웁니다. 이 앱에서는 다시 켤 수 없고, USB 디버깅으로 다시 등록하거나 초기화해야 합니다.\n\n잠시 끄려면 '보호 상태 → 잠시 끄기'를 쓰세요.", "완전 해제") {
-                    Dialogs.result(this@MainActivity, "완전 해제", policy.release()); nav.refresh()
+                    Releaser.start(this@MainActivity, "자녀 폰 보호자 설정에서") { log -> Dialogs.result(this@MainActivity, "완전 해제", log + "보호자에게 알렸습니다"); nav.refresh(force = true) }
                 }
             })
         }
@@ -1037,8 +1037,9 @@ class MainActivity : Activity() {
                 Dialogs.result(this, "보호 끄기", lines); nav.home()
             }
             EmergencyAction.RELEASE -> {
-                Emergency.notifyParents(this, "자녀 폰 화면에서 비상 코드로 KidGuard를 완전 해제했습니다. 모든 보호가 꺼지고 앱을 지울 수 있게 되었습니다")
-                Dialogs.result(this, "완전 해제", policy.release() + "설정 → 애플리케이션 → KidGuard 에서 앱을 지울 수 있습니다"); nav.home(); nav.refresh(force = true)
+                Releaser.start(this, "비상 코드로 자녀 폰 화면에서") { log ->
+                    Dialogs.result(this, "완전 해제", log + "설정 → 애플리케이션 → KidGuard 에서 앱을 지울 수 있습니다"); nav.home(); nav.refresh(force = true)
+                }
             }
         }
     }

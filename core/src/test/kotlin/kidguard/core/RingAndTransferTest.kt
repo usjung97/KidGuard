@@ -218,3 +218,14 @@ class SiteRulesTest {
         assertEquals(listOf("kakaocdn.net" to 12, "youtube.com" to 3), ReplyParser.blocked("kakaocdn.net @com.kakao.talk (12)\nyoutube.com (3)"))
     }
 }
+
+class ReleaseNoticeTest {
+    @Test fun `release notice round trips`() {
+        val text = "[KidGuard] RELEASE: " + ReleaseNotice.body("자녀 폰 보호자 설정에서", "1월 2일 18:30")
+        assertEquals(ReleaseNotice.Released("자녀 폰 보호자 설정에서", "1월 2일 18:30"), ReleaseNotice.parse(text))
+        assertEquals(ReleaseNotice.Released("010-1234-5678 문자", "1월 2일 18:30"),
+            ReleaseNotice.parse(SmsTag.strip(SmsTag.append(Totp.newSecret(), "[KidGuard] RELEASE: " + ReleaseNotice.body("010-1234-5678 문자", "1월 2일 18:30")))))
+        assertNull(ReleaseNotice.parse("[KidGuard] RELEASE: ✗ 아직 Device Owner"))
+        assertEquals("RELEASE", ReplyParser.parse(text).verb)
+    }
+}

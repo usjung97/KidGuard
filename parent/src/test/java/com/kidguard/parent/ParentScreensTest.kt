@@ -150,6 +150,31 @@ class ParentScreensTest {
         a.nav.push(a.appSitesScreen("com.kakao.talk")); Shot.screen(a, "parent-38-app-sites")
     }
 
+    @Test fun fullRelease() {
+        configure()
+        // 어느 방법이든 자녀 폰이 보내는 같은 형식의 마지막 알림 → 완전 해제됨
+        Link.onSms(app, "010-9876-5432", "[KidGuard] RELEASE: " + kidguard.core.ReleaseNotice.body("자녀 폰 보호자 설정에서", "1월 2일 18:30"))
+        org.junit.Assert.assertEquals("자녀 폰 보호자 설정에서", store.released?.how)
+        val a = launch()
+        Shot.screen(a, "parent-09-home-released")
+        // 다시 등록해 관리 권한이 있는 상태 문자가 오면 일반 상태로
+        Link.onReply(app, "[KidGuard] STATUS: [KidGuard] 폰시각 10:00 | DO=예 | VPN=켜짐")
+        org.junit.Assert.assertNull(store.released)
+    }
+
+    @Test fun kidsManagement() {
+        configure()
+        store.kidName = "첫째"
+        val second = Kids.add(app)
+        ParentStore.forKid(app, second).apply { kidName = "둘째"; kidNumber = "010-5555-6666"; secret = Totp.newSecret() }
+        Kids.select(app, Kids.FIRST)
+        val a = launch()
+        a.nav.push(a.kidsScreen()); Shot.screen(a, "parent-40-kids")
+        // 마지막 한 명까지 지울 수 있다
+        Kids.remove(app, second); Kids.remove(app, Kids.FIRST)
+        org.junit.Assert.assertFalse(store.isConfigured)
+    }
+
     @Test fun receivedCodes() {
         configure()
         val codes = kidguard.core.MasterCodes.generate().first

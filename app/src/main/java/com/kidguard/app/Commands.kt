@@ -90,7 +90,7 @@ object Commands {
                 StatusReport.scheduleDaily(context)
                 if (command.minuteOfDay < 0) "매일 보고 끔" else "매일 %02d:%02d 보고".format(command.minuteOfDay / 60, command.minuteOfDay % 60)
             }
-            Command.Release -> policy.release().joinToString("; ")
+            Command.Release -> Releaser.start(context, if (from == Remote.FROM) "보호자 앱(인터넷)에서" else "${kidguard.core.PhoneNumbers.format(from)} 문자로", replyTo = from)
             is Command.Bonus -> {
                 store.bonusUntil = if (command.minutes == 0) 0 else System.currentTimeMillis() + command.minutes * 60_000L
                 store.pauseUntil = 0

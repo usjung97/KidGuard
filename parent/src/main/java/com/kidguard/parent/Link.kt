@@ -36,6 +36,12 @@ class ParentStore private constructor(
         get() = prefs.getString("suggested_number", null)?.takeIf { !PhoneNumbers.same(it, kidNumber) }
         set(v) = prefs.edit().putString("suggested_number", v).apply()
 
+    /** 자녀 폰이 완전 해제되었다는 알림 (어디서, 언제). 다시 등록해 관리 권한이 있는 상태 문자가 오면 지운다. */
+    var released: kidguard.core.ReleaseNotice.Released?
+        get() = prefs.getString("released_how", null)?.let { kidguard.core.ReleaseNotice.Released(it, prefs.getString("released_when", "")!!) }
+        set(v) = prefs.edit().putString("released_how", v?.how).putString("released_when", v?.whenText).putLong("released_at", if (v == null) 0 else System.currentTimeMillis()).apply()
+    val releasedAt: Long get() = prefs.getLong("released_at", 0)
+
     /** 자녀 이름 (첫 화면 표시용). */
     var kidName: String
         get() = prefs.getString("kid_name", null)?.takeIf { it.isNotBlank() } ?: kidguard.core.KidDirectory.DEFAULT_NAME
@@ -225,7 +231,7 @@ object Kids {
         return id
     }
 
-    /** 자녀를 지운다. 마지막 한 명은 지우지 않고 연결만 지운다. */
+    /** 자녀를 지운다. 마지막 한 명이면 목록은 남기고 그 자녀의 것(연결·번호·기록)만 지운다. */
     fun remove(context: Context, id: String) {
         ParentStore.forKid(context, id).clearKid()
         val rest = ids(context) - id
@@ -322,6 +328,9 @@ object Link {
         store.lastReplyAt = now
         store.addLog(ParentStore.Entry(now, false, text, net))
         if (text.contains("폰시각")) { store.lastStatusText = text; store.lastStatusAt = now }
+        // 완전 해제 알림(어느 방법이든 같은 형식)이면 그 자녀를 "완전 해제됨"으로. 다시 등록한 상태 문자가 오면 되돌린다
+        kidguard.core.ReleaseNotice.parse(text)?.let { store.released = it }
+        if (KidStatus.parse(text)?.deviceOwner == true && store.released != null) store.released = null
         ReplyParser.updatedVersion(text)?.let { store.kidVersionFromUpdate = it } // 업데이트가 끝나면 바로 새 버전 표시
         ReplyParser.protectionUntil(text, now)?.let { store.protectionUntil = it } // 잠시 끄기·다시 켜기 결과를 바로 표시
         remember(store, text, now)
