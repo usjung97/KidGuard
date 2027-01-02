@@ -70,12 +70,18 @@ class MainActivity : Activity() {
         nav.setRoot(homeScreen())
     }
 
-    /** QR 로 막 등록했으면 첫 화면을 거치지 않고 처음 설정 1단계로 (QrSetup). */
+    /** 이 화면을 연 뒤 처음 설정으로 한 번 보냈는지 (돌아올 때마다 다시 보내지 않게). */
+    private var autoSetupShown = false
+
+    /**
+     * 관리 권한은 있는데 처음 설정 전이면 첫 화면을 거치지 않고 처음 설정 1단계로.
+     * QR 등록 뒤(QrSetup)뿐 아니라 아이콘으로 열었을 때도 같다.
+     */
     internal fun continueAfterQr() {
-        if (!store.continueSetup) return
-        store.continueSetup = false
-        QrSetup.dismiss(this)
-        if (!store.isConfigured && policy.isDeviceOwner) nav.push(setupContacts())
+        if (store.continueSetup) { store.continueSetup = false; QrSetup.dismiss(this); SetupWatcher.stop(this) }
+        if (autoSetupShown || store.isConfigured || !policy.isDeviceOwner || nav.depth > 1) return
+        autoSetupShown = true
+        nav.push(setupContacts())
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {

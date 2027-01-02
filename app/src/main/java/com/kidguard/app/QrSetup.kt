@@ -37,6 +37,10 @@ object QrSetup {
     fun onProvisioned(context: Context) {
         val store = Store.get(context)
         if (!store.isConfigured) store.continueSetup = true
+        grantNotifications(context)
+    }
+
+    private fun grantNotifications(context: Context) {
         // 알림 권한 (Android 13+ 의 런타임 권한): Device Owner 는 묻지 않고 줄 수 있다.
         // 사용 시간 측정(GET_USAGE_STATS)은 런타임 권한이 아니라 appop 이라 이 방법으로 줄 수 없다 → 처음 설정 4단계 버튼으로 켠다.
         if (Build.VERSION.SDK_INT >= 33) runCatching {
@@ -47,13 +51,21 @@ object QrSetup {
         }.onFailure { Log.w("KidGuard", "notification grant failed: $it") }
     }
 
-    /** 휴대폰 기본 설정이 끝났으면 KidGuard 를 열고, 아직이면 알림만 남긴다 (설정 마법사를 가리지 않게). */
+    /**
+     * 휴대폰 기본 설정이 끝났으면 KidGuard 를 열고, 아직이면 알림을 남기고 끝날 때까지 지켜본다 (설정 마법사를 가리지 않게).
+     * Android 12+ 에서는 등록 완료 신호가 기본 설정이 끝나기 **전에** 오는 경우가 많아, 지켜보지 않으면 KidGuard 가 열리지 않았다.
+     */
     fun continueToKidGuard(context: Context) {
         if (!Store.get(context).continueSetup) return
+        grantNotifications(context)
         notify(context)
-        if (userSetupComplete(context)) runCatching {
-            // Device Owner 는 백그라운드에서 화면을 열 수 있다
-            context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        if (userSetupComplete(context)) open(context) else SetupWatcher.start(context)
+    }
+
+    /** Device Owner 는 백그라운드에서 화면을 열 수 있다. 막히면 알림이 남는다. */
+    fun open(context: Context) {
+        runCatching {
+            context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
         }.onFailure { Log.w("KidGuard", "open after provisioning failed: $it") }
     }
 

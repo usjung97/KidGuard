@@ -167,6 +167,27 @@ class ChildScreensTest {
         a.nav.push(a.ownerGuideScreen()); Shot.screen(a, "child-41-precheck-blocked")    // 🔴
     }
 
+    @Test fun afterQrRegistration() {
+        // QR 등록 직후: 관리 권한 있음, 연결 키·보호자 번호 없음, 보호 시작 전, 사용 시간 권한 없음
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        val dpm = ctx.getSystemService(android.app.admin.DevicePolicyManager::class.java)
+        shadowOf(dpm).setDeviceOwner(KidGuardAdminReceiver.component(ctx))
+        QrSetup.onProvisioned(ctx)
+        org.junit.Assert.assertTrue(store.continueSetup)
+        // 기본 설정이 아직이면 지켜보고, 끝나면 연다
+        android.provider.Settings.Secure.putInt(ctx.contentResolver, "user_setup_complete", 0)
+        QrSetup.continueToKidGuard(ctx)
+        android.provider.Settings.Secure.putInt(ctx.contentResolver, "user_setup_complete", 1)
+        SetupWatcher.Receiver().onReceive(ctx, android.content.Intent())
+        val started = shadowOf(ctx).nextStartedActivity
+        org.junit.Assert.assertEquals(MainActivity::class.java.name, started?.component?.className)
+        // 아이콘으로 열어도 (continueSetup 과 상관없이) 처음 설정 1단계로
+        store.continueSetup = false
+        val a = launch()
+        org.junit.Assert.assertEquals("처음 설정", a.nav.current?.title)
+        Shot.screen(a, "child-42-after-qr-registration")
+    }
+
     @Test fun oldWaitingRequestsAreMigrated() {
         configure()
         val ctx = org.robolectric.RuntimeEnvironment.getApplication()
@@ -266,12 +287,16 @@ class ChildScreensTest {
         val a = launch()
         org.junit.Assert.assertEquals("처음 설정", a.nav.current?.title)
         org.junit.Assert.assertFalse(store.continueSetup)
-        org.junit.Assert.assertEquals("KidGuard", launch().nav.current?.title)
+        // 다시 열어도 처음 설정이 끝나기 전에는 처음 설정으로 (아이콘으로 열었을 때 바탕화면만 보이지 않게)
+        org.junit.Assert.assertEquals("처음 설정", launch().nav.current?.title)
     }
 
-    @Test fun adbRegistrationDoesNotJumpIntoSetup() {
-        // adb 로 등록하면 onProfileProvisioningComplete 가 오지 않으므로 지금처럼 첫 화면에서 시작한다
+    @Test fun adbRegistrationAlsoJumpsIntoSetup() {
+        // adb 로 등록하면 onProfileProvisioningComplete 가 오지 않지만, 관리 권한이 있고 설정 전이면 바로 처음 설정으로
         shadowOf(context.getSystemService(DevicePolicyManager::class.java)).setDeviceOwner(KidGuardAdminReceiver.component(context))
-        org.junit.Assert.assertEquals("KidGuard", launch().nav.current?.title)
+        val a = launch()
+        org.junit.Assert.assertEquals("처음 설정", a.nav.current?.title)
+        a.nav.back()
+        org.junit.Assert.assertEquals("KidGuard", a.nav.current?.title) // 뒤로 가면 첫 화면
     }
 }
