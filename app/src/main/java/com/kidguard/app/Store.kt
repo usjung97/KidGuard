@@ -32,6 +32,11 @@ class Store private constructor(private val prefs: SharedPreferences) {
         get() = prefs.getString("child_name", "")!!
         set(v) = prefs.edit().putString("child_name", v.trim()).apply()
 
+    /** 마지막으로 본 유심 구분 값 ([SimWatch]). */
+    var simKey: String
+        get() = prefs.getString("sim_key", "")!!
+        set(v) = prefs.edit().putString("sim_key", v).apply()
+
     var parentNumbers: List<String>
         get() = prefs.getString(K_PARENTS, "")!!.split(',').map { it.trim() }.filter { it.isNotEmpty() }
         set(v) = prefs.edit().putString(K_PARENTS, v.joinToString(",")).apply()

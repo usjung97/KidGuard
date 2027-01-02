@@ -10,6 +10,9 @@
     <uses-permission android:name="android.permission.SEND_SMS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 유심·번호 변경 알아채기 (보호 시작 때 관리 권한으로 허용) -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission android:name="android.permission.READ_PHONE_NUMBERS" />
     <!-- 알람 울리기의 진동 -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- 사용 시간 규칙·지금 잠그기를 제때 풀고 걸기 위한 정확한 알람 (스토어 배포가 아니므로 USE_EXACT_ALARM 사용) -->
@@ -133,6 +136,15 @@
             android:name=".AccountTimer$Receiver"
             android:directBootAware="true"
             android:exported="false" />
+
+        <!-- 유심이 바뀌면 통신사 설정도 바뀐다 (암시적 방송 제한에서 빠져 있는 방송) -->
+        <receiver
+            android:name=".SimWatch$Receiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.telephony.action.CARRIER_CONFIG_CHANGED" />
+            </intent-filter>
+        </receiver>
 
         <receiver
             android:name=".StatusReport$DailyReceiver"

@@ -163,6 +163,16 @@ class MainActivity : Activity() {
         val h = childHero()
         addView(ui.hero(h.first, h.second, h.third, h.fourth))
         addView(kidNumberRow())
+        store.suggestedNumber?.let { n ->
+            addView(ui.card(12) {
+                addView(ui.notice("${store.kidName}의 번호가 바뀐 것 같습니다: ${kidguard.core.PhoneNumbers.format(store.kidNumber)} → ${kidguard.core.PhoneNumbers.format(n)}\n" +
+                    "자녀 폰이 새 번호에서 연결 키로 확인된 문자를 보냈습니다. 바꾸면 명령 문자를 새 번호로 보냅니다.", Tone.WARNING, "📱"))
+                addView(ui.buttons(
+                    ui.button("새 번호로 바꾸기") { store.kidNumber = n; store.suggestedNumber = null; nav.refresh(force = true); Dialogs.toast(this@MainActivity, "새 번호로 바꿨습니다") },
+                    ui.button("아니요", ButtonStyle.SECONDARY) { store.suggestedNumber = null; nav.refresh(force = true) },
+                ))
+            })
+        }
         if (store.receivedCodes.isNotEmpty()) addView(ui.card(12) {
             addView(ui.notice("자녀 폰에서 새 비상 코드 ${store.receivedCodes.size}개를 받았습니다. 메일·메모에 보관해 주세요.", Tone.WARNING, "🗝️"))
             addView(ui.button("비상 코드 보기") { nav.push(receivedCodesScreen()) })
@@ -655,7 +665,8 @@ class MainActivity : Activity() {
                         "2. 자녀 폰 KidGuard 첫 화면에 '문자 권한이 필요합니다'나 '관리 권한이 없습니다' 카드가 있나요? 있다면 안내대로 해 주세요.\n" +
                         "3. 자녀 폰에서 '연결 확인'까지 마쳤나요?\n" +
                         "4. 자녀 폰에 넣은 보호자 번호가 이 휴대폰 번호인가요? (자녀 폰 보호자 설정 → 보호자 연락처와 연결)\n" +
-                        "5. 자녀 폰의 보호자 설정 → '받은 명령 기록'에서 문자가 어떻게 처리됐는지 볼 수 있습니다.",
+                        "5. 자녀 폰의 보호자 설정 → '받은 명령 기록'에서 문자가 어떻게 처리됐는지 볼 수 있습니다.\n" +
+                        "6. 자녀 폰이나 이 휴대폰의 번호(유심)가 바뀌지 않았나요? 연결 설정의 자녀 폰 번호, '이 폰 번호가 바뀌었어요'를 확인하세요.",
                     ).apply { setPadding(0, ui.dp(6), 0, 0) })
                 })
                 addView(ui.buttons(
@@ -1003,6 +1014,7 @@ class MainActivity : Activity() {
                 }
             },
             ui.row("연결 시험", "명령과 답장이 실제로 오가는지 확인", null, "📡") { startConnectionTest() },
+            ui.row("이 폰 번호가 바뀌었어요", "자녀 폰에 새 보호자 번호 알리기", null, "🔄") { nav.push(parentNumberScreen()) },
             ui.row("Google OTP 열기", "예비 열쇠 확인 · 자녀 폰 QR 등록", null, "🔑") { openGoogleOtp() },
             ui.row("연결 다시 하기", "자녀 폰의 새 QR로 다시 연결 (앱 재설치, 새 키)", null, "🔁") {
                 Dialogs.confirm(this@MainActivity, "연결 다시 하기", "지금 연결을 지우고 자녀 폰의 QR로 다시 연결합니다.", "다시 연결") {
@@ -1020,6 +1032,35 @@ class MainActivity : Activity() {
             } else null,
         )))
         addView(ui.notice("이 앱은 자녀 폰의 열쇠입니다. 이 휴대폰의 화면 잠금을 꼭 켜 두세요. 휴대폰을 잃어버리면 새 폰의 Google OTP(같은 Google 계정)로 자녀 폰의 보호자 설정을 열어 '보호자 앱 다시 연결 (새 키)'을 하세요.", Tone.NEUTRAL, "🔐"))
+    }
+
+    // ================= 보호자 번호 바뀜 =================
+
+    /** 이 폰(보호자)의 번호가 바뀌었을 때: 자녀 폰의 보호자 번호에 새 번호를 넣는다. */
+    internal fun parentNumberScreen(): Screen = Screen("이 폰 번호가 바뀌었어요", autoRefresh = false) {
+        addView(ui.notice("자녀 폰은 등록된 보호자 번호에서 온 문자만 받고, 그 번호로 답장합니다. 번호가 바뀌었으면 새 번호를 자녀 폰에 알려 주세요.", Tone.INFO, "📱"))
+        pendingOrLastReply(this)
+        store.reply("PARENTS")?.let { addView(ui.notice("자녀 폰에 등록된 ${it.body}", Tone.NEUTRAL, "📋")) }
+        val newNo = ui.field("새 번호 (이 폰)", "010-1234-5678", "", InputType.TYPE_CLASS_PHONE)
+        val oldNo = ui.field("옛 번호 (지울 번호, 선택)", "010-0000-0000", "", InputType.TYPE_CLASS_PHONE, "다른 사람이 그 번호를 쓰게 되면 명령을 보낼 수 있으니 지우는 것이 좋습니다.")
+        addView(newNo.view); addView(oldNo.view)
+        val net = ParentRemote.enabled(this@MainActivity)
+        addView(ui.button("1. 새 번호 추가 (인터넷)") {
+            if (newNo.value.count { it.isDigit() } < 10) { Dialogs.toast(this@MainActivity, "새 번호를 확인해 주세요"); return@button }
+            if (!net) { Dialogs.info(this@MainActivity, "인터넷 제어가 꺼져 있습니다", "아래 안내의 방법으로 바꿔 주세요."); return@button }
+            send("PARENT ADD ${kidguard.core.PhoneNumbers.normalize(newNo.value)}")
+        })
+        addView(ui.button("2. 옛 번호 지우기", ButtonStyle.SECONDARY) {
+            if (oldNo.value.count { it.isDigit() } < 9) { Dialogs.toast(this@MainActivity, "옛 번호를 넣어 주세요"); return@button }
+            send("PARENT DEL ${kidguard.core.PhoneNumbers.normalize(oldNo.value)}")
+        })
+        addView(ui.button("자녀 폰의 보호자 번호 목록 받기", ButtonStyle.TEXT) { send("PARENTS") })
+        addView(ui.card {
+            addView(ui.heading("인터넷 제어가 안 될 때"))
+            addView(ui.body("새 번호는 아직 등록되지 않아 OTP 문자를 보낼 수 없습니다. 아래 중 하나로 하세요.\n" +
+                "• 새 번호의 이 폰에서 비상 코드로 문자: KG <비상코드> PARENT ADD <새 번호>\n" +
+                "• 자녀 폰 보호자 설정 → 보호자 연락처와 연결에서 번호 고치기").apply { setPadding(0, ui.dp(6), 0, 0) })
+        })
     }
 
     // ================= 직접 명령 =================

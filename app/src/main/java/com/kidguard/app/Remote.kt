@@ -106,12 +106,16 @@ object Remote {
 
     /** 보호자 앱으로 답장. 인터넷으로 못 보내면 첫 보호자 번호로 문자를 보낸다. */
     fun sendToParent(context: Context, text: String) {
+        if (!pushToParent(context, text)) Store.get(context).parentNumbers.firstOrNull()?.let { StatusReport.send(context, it, text) }
+    }
+
+    /** 인터넷으로만 보낸다. 보냈으면 true. 네트워크를 쓰므로 메인 스레드에서 부르지 않는다. */
+    fun pushToParent(context: Context, text: String): Boolean {
         val secret = Store.get(context).secret
-        val ok = secret != null && configured && runCatching {
+        return secret != null && configured && runCatching {
             RtdbClient(url).push("ch/${RemoteCrypto.channelId(secret)}/toParent",
                 RemoteCrypto.seal(secret, RemoteCrypto.Direction.TO_PARENT, text, System.currentTimeMillis()))
         }.onFailure { Log.w(TAG, "remote reply failed: $it") }.isSuccess
-        if (!ok) Store.get(context).parentNumbers.firstOrNull()?.let { StatusReport.send(context, it, text) }
     }
 
     /** 화면 표시용 한 줄. */

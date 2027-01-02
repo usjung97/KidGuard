@@ -53,6 +53,19 @@ object Commands {
             }
             is Command.ExemptDel -> { Apps.setExempt(context, store.exemptApps - command.pkg); "필터 다시 적용: ${command.pkg}" }
             Command.Exempts -> Apps.exemptText(context)
+            Command.Parents -> "보호자 번호: " + store.parentNumbers.joinToString(", ") { kidguard.core.PhoneNumbers.format(it) }.ifEmpty { "없음" }
+            is Command.ParentAdd -> {
+                if (store.parentNumbers.none { kidguard.core.PhoneNumbers.same(it, command.number) }) store.parentNumbers = store.parentNumbers + command.number
+                "추가함. 보호자 번호: " + store.parentNumbers.joinToString(", ") { kidguard.core.PhoneNumbers.format(it) }
+            }
+            is Command.ParentDel -> {
+                val rest = store.parentNumbers.filterNot { kidguard.core.PhoneNumbers.same(it, command.number) }
+                when {
+                    rest.size == store.parentNumbers.size -> "${kidguard.core.PhoneNumbers.format(command.number)} 는 등록된 번호가 아닙니다"
+                    rest.isEmpty() -> "마지막 보호자 번호는 지울 수 없습니다. 먼저 PARENT ADD 로 새 번호를 넣으세요"
+                    else -> { store.parentNumbers = rest; "지움. 보호자 번호: " + rest.joinToString(", ") { kidguard.core.PhoneNumbers.format(it) } }
+                }
+            }
             Command.AppList -> Apps.listText(context)
             Command.Blocked -> FilterVpnService.recentBlocked().take(15)
                 .joinToString("\n") { (n, c) -> "$n ($c)" }.ifEmpty { "최근 차단 없음 (VPN이 꺼져 있거나 재시작 직후)" }

@@ -89,6 +89,9 @@ class PolicyManager(private val context: Context) {
         val perms = buildList {
             add(Manifest.permission.RECEIVE_SMS)
             add(Manifest.permission.SEND_SMS)
+            // 유심·번호가 바뀐 것을 알아채고 상태에 자기 번호를 싣는다 (SimWatch)
+            add(Manifest.permission.READ_PHONE_STATE)
+            add(Manifest.permission.READ_PHONE_NUMBERS)
             if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
         }
         perms.forEach { p ->

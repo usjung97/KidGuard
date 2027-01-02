@@ -30,6 +30,7 @@ object StatusReport {
             "VPN=${if (FilterVpnService.running != null) "켜짐" else "꺼짐"}",
             "버전 ${runCatching { com.kidguard.ui.AppUpdater.installedVersionName(context) }.getOrDefault("?")}",
         )
+        SimWatch.ownNumber(context)?.let { parts += "번호 ${kidguard.core.PhoneNumbers.format(it)}" }
         if (store.isSuspended(now)) {
             parts += "일시해제 " + if (store.suspendUntil == Store.SUSPEND_FOREVER) "다시 켤 때까지"
             else java.text.SimpleDateFormat("HH:mm", java.util.Locale.KOREA).format(java.util.Date(store.suspendUntil)) + "까지"
@@ -49,11 +50,17 @@ object StatusReport {
         return "[KidGuard] " + parts.joinToString(" | ")
     }
 
-    fun send(context: Context, to: String, text: String) {
+    /**
+     * 문자 보내기. 끝에 연결 키로 만든 확인 꼬리표(" ~AB12CD")를 붙여, 자녀 폰 번호가 바뀌어도 보호자 앱이 알아보게 한다.
+     * 꼬리표 때문에 문자가 한 건 더 나뉘면 붙이지 않는다 ([forceTag] 면 늘 붙임: 번호 변경 알림).
+     */
+    fun send(context: Context, to: String, text: String, forceTag: Boolean = false) {
         runCatching {
             val sms = if (Build.VERSION.SDK_INT >= 31) context.getSystemService(SmsManager::class.java)
             else @Suppress("DEPRECATION") SmsManager.getDefault()
-            sms.sendMultipartTextMessage(to, null, sms.divideMessage(text), null, null)
+            val tagged = Store.get(context).secret?.let { kidguard.core.SmsTag.append(it, text) }
+            val body = if (tagged != null && (forceTag || sms.divideMessage(tagged).size == sms.divideMessage(text).size)) tagged else text
+            sms.sendMultipartTextMessage(to, null, sms.divideMessage(body), null, null)
         }.onFailure { Log.w("KidGuard", "sms send failed: $it") }
     }
 
@@ -75,6 +82,7 @@ object StatusReport {
     class DailyReceiver : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             TimeLimits.enforce(context)
+            SimWatch.check(context)
             val text = text(context)
             Store.get(context).parentNumbers.forEach { send(context, it, text) }
             scheduleDaily(context)

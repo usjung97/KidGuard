@@ -85,6 +85,8 @@ data class KidStatus(
     val suspended: String? = null,
     /** 자녀 폰 KidGuard 버전 (예: "0.4-poc"). 0.4 이전 버전은 보내지 않는다. */
     val version: String? = null,
+    /** 자녀 폰이 읽은 자기 번호 (번호가 바뀌었는지 보호자 앱이 확인). */
+    val phone: String? = null,
 ) {
     companion object {
         fun parse(text: String): KidStatus? {
@@ -101,6 +103,7 @@ data class KidStatus(
                 p.startsWith("사용량:") -> s.copy(usage = p.removePrefix("사용량:").trim())
                 p.startsWith("일시해제") -> s.copy(suspended = p.removePrefix("일시해제").trim())
                 p.startsWith("버전 ") -> s.copy(version = p.removePrefix("버전 ").trim())
+                p.startsWith("번호 ") -> s.copy(phone = p.removePrefix("번호 ").trim())
                 else -> s
             }
             return s

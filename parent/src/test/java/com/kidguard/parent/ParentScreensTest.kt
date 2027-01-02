@@ -118,6 +118,22 @@ class ParentScreensTest {
         org.junit.Assert.assertEquals("첫째", store.kidName)
     }
 
+    @Test fun changedKidNumber() {
+        configure()
+        // 새 번호에서 온, 연결 키 꼬리표가 붙은 문자 → 그 자녀의 답장으로 받고 바꾸기를 권한다
+        val body = kidguard.core.SmsTag.append(store.secret!!, "[KidGuard] 알림: 자녀 폰 유심/번호가 바뀌었습니다 (새 번호: 010-2222-3333)")
+        Link.onSms(app, "+821022223333", body)
+        org.junit.Assert.assertEquals("+821022223333", store.suggestedNumber)
+        org.junit.Assert.assertFalse(store.log().last().text.contains("~"))
+        // 꼬리표가 없거나 틀린 문자는 무시
+        val before = store.log().size
+        Link.onSms(app, "01077778888", "[KidGuard] STATUS: 가짜")
+        org.junit.Assert.assertEquals(before, store.log().size)
+        val a = launch()
+        Shot.screen(a, "parent-08-home-number-changed")
+        a.nav.push(a.parentNumberScreen()); Shot.screen(a, "parent-37-parent-number")
+    }
+
     @Test fun receivedCodes() {
         configure()
         val codes = kidguard.core.MasterCodes.generate().first

@@ -72,6 +72,10 @@ sealed class Command(val verb: String) {
     data object RecoverCancel : Command("RECOVER CANCEL")
     /** GitHub 릴리스에서 새 버전을 받아 설치한다 (Wi-Fi·데이터 연결 필요). 같은 서명 키의 APK만 설치된다. */
     data object Update : Command("UPDATE")
+    /** 보호자 번호 추가·지우기·목록 (보호자 번호가 바뀌었을 때 멀리서 고치기). */
+    data class ParentAdd(val number: String) : Command("PARENT ADD")
+    data class ParentDel(val number: String) : Command("PARENT DEL")
+    data object Parents : Command("PARENTS")
     /** n분 동안 계정 추가를 허용 (삼성페이용 삼성 계정 등록). 0 이면 바로 닫기. */
     data class Accounts(val minutes: Int) : Command("ACCOUNTS")
 
@@ -121,6 +125,15 @@ sealed class Command(val verb: String) {
                 "SUSPEND" -> when {
                     args.singleOrNull()?.uppercase() == "ALL" -> Suspend(null)
                     else -> minutes(1..MAX_SUSPEND_MINUTES)?.let { Suspend(it) }
+                }
+                "PARENTS" -> noArg(Parents)
+                "PARENT" -> {
+                    val n = args.getOrNull(1)?.takeIf { args.size == 2 && PhoneNumbers.normalize(it).length in 9..13 }
+                    when (args.firstOrNull()?.uppercase()) {
+                        "ADD" -> n?.let { ParentAdd(it) }
+                        "DEL" -> n?.let { ParentDel(it) }
+                        else -> null
+                    }
                 }
                 "EXEMPTS" -> noArg(Exempts)
                 "APPLIST" -> noArg(AppList)
@@ -237,6 +250,7 @@ object SmsGate {
         ACCOUNTS 분: 계정 추가 허용 (0=닫기)
         SUSPEND 분|ALL: 보호 기능 일시 해제 / RESUME: 다시 켜기
         RECOVER: 연결 키 분실 복구 요청 (24시간 뒤) / RECOVER CANCEL: 복구·완전 해제 요청 취소
+        PARENT ADD 번호 / PARENT DEL 번호 / PARENTS: 보호자 번호
         UPDATE: 새 버전 받아 설치 (인터넷 필요)
         MASTER NEW: 새 마스터키를 이메일로 / MASTER NEW APP: 보호자 앱으로 (인터넷 제어)
         MASTER OFF: 모두 없애기

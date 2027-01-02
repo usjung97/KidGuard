@@ -31,6 +31,11 @@ class ParentStore private constructor(
         get() = prefs.getString("kid_number", "")!!
         set(v) = prefs.edit().putString("kid_number", v).apply()
 
+    /** 자녀 폰이 새 번호에서 보낸 것으로 확인된 번호 (보호자가 "새 번호로 바꾸기"를 누를 때까지). */
+    var suggestedNumber: String?
+        get() = prefs.getString("suggested_number", null)?.takeIf { !PhoneNumbers.same(it, kidNumber) }
+        set(v) = prefs.edit().putString("suggested_number", v).apply()
+
     /** 자녀 이름 (첫 화면 표시용). */
     var kidName: String
         get() = prefs.getString("kid_name", null)?.takeIf { it.isNotBlank() } ?: kidguard.core.KidDirectory.DEFAULT_NAME
@@ -296,9 +301,12 @@ object Link {
     }
 
     /** 아들 폰에서 온 답장 처리. */
-    fun onReply(context: Context, text: String, net: Boolean = false, kidId: String = Kids.current(context)) {
+    fun onReply(context: Context, raw: String, net: Boolean = false, kidId: String = Kids.current(context)) {
         val store = ParentStore.forKid(context, kidId)
         val now = System.currentTimeMillis()
+        val text = kidguard.core.SmsTag.strip(raw) // 문자 끝의 확인 꼬리표는 보이지 않게
+        // 자녀 폰이 읽은 자기 번호가 저장된 번호와 다르면 바꾸기를 권한다
+        KidStatus.parse(text)?.phone?.let { if (!PhoneNumbers.same(it, store.kidNumber)) store.suggestedNumber = it }
         store.lastReplyAt = now
         store.addLog(ParentStore.Entry(now, false, text, net))
         if (text.contains("폰시각")) { store.lastStatusText = text; store.lastStatusAt = now }
@@ -321,6 +329,21 @@ object Link {
         listener?.invoke()
     }
 
+    /**
+     * 받은 문자 하나. 등록된 자녀 폰 번호면 그 자녀의 답장으로 받는다. 모르는 번호라도 연결 키로 만든 꼬리표가 맞으면
+     * 번호가 바뀐 자녀 폰이므로 받아 두고 "새 번호로 바꾸기"를 권한다. 그 밖의 문자는 무시한다.
+     */
+    fun onSms(context: Context, sender: String, body: String) {
+        if (!body.contains("[KidGuard]")) return
+        val kids = Kids.directory(context)
+        kidguard.core.KidDirectory.bySender(kids, sender)?.let { onReply(context, body, kidId = it.id); return }
+        val kid = kids.firstOrNull { k -> k.secret?.let { kidguard.core.SmsTag.verify(it, body) } != null } ?: return
+        val store = ParentStore.forKid(context, kid.id)
+        store.suggestedNumber = sender
+        notice = "${store.kidName}의 번호가 바뀐 것 같습니다 (${PhoneNumbers.format(sender)})"
+        onReply(context, body, kidId = kid.id)
+    }
+
     /** 목록 답장은 저장하고, 허용·제외 같은 단건 답장은 저장된 목록에 바로 반영한다. */
     private fun remember(store: ParentStore, text: String, now: Long) {
         val r = ReplyParser.parse(text)
@@ -328,6 +351,8 @@ object Link {
         val arg = store.link.lastCommand?.split(' ')?.drop(if (verb.contains(' ')) 2 else 1)?.joinToString(" ").orEmpty()
         when (verb) {
             "RULES", "SITES", "EXEMPTS", "APPLIST", "BLOCKED" -> store.saveReply(verb, r.body, now)
+            "PARENTS", "PARENT ADD", "PARENT DEL" -> r.body.substringAfter("보호자 번호:", "").takeIf { it.isNotBlank() }
+                ?.let { store.saveReply("PARENTS", "보호자 번호:$it", now) }
             // 규칙 추가·삭제 답장에는 새 목록이 들어 있다
             "RULE ADD", "RULE DEL" -> if (ReplyParser.rules(r.body).isNotEmpty() || r.body.contains("규칙 없음"))
                 store.saveReply("RULES", r.body.lines().filter { Regex("^\\d+\\)").containsMatchIn(it) || it.contains("규칙 없음") }.joinToString("\n"), now)
@@ -356,12 +381,9 @@ object Link {
 class ReplyReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return
-        val kids = Kids.directory(context)
         val parts = Telephony.Sms.Intents.getMessagesFromIntent(intent) ?: return
         parts.groupBy { it.originatingAddress.orEmpty() }.forEach { (sender, msgs) ->
-            val kid = kidguard.core.KidDirectory.bySender(kids, sender) ?: return@forEach
-            val body = msgs.joinToString("") { it.messageBody.orEmpty() }
-            if (body.contains("[KidGuard]")) Link.onReply(context, body, kidId = kid.id)
+            Link.onSms(context, sender, msgs.joinToString("") { it.messageBody.orEmpty() })
         }
     }
 }

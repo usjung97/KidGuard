@@ -124,3 +124,30 @@ class KidDirectoryTest {
         assertNull(KidDirectory.nameFromOtpUri("https://x"))
     }
 }
+
+class NumberChangeTest {
+    @Test fun `sms tag proves the child phone sent it`() {
+        val k = Totp.newSecret()
+        val text = SmsTag.append(k, "[KidGuard] STATUS: OK")
+        assertEquals("[KidGuard] STATUS: OK", SmsTag.verify(k, text))
+        assertNull(SmsTag.verify(Totp.newSecret(), text))
+        assertNull(SmsTag.verify(k, "[KidGuard] STATUS: OK"))
+        assertNull(SmsTag.verify(k, text.replace("OK", "NO")))
+        assertEquals("[KidGuard] STATUS: OK", SmsTag.strip(text))
+        assertEquals(8, text.length - "[KidGuard] STATUS: OK".length)
+    }
+
+    @Test fun `parent number commands`() {
+        fun p(s: String) = Command.parse(s.split(" "))
+        assertEquals(Command.ParentAdd("010-1111-2222"), p("PARENT ADD 010-1111-2222"))
+        assertEquals(Command.ParentDel("01011112222"), p("parent del 01011112222"))
+        assertEquals(Command.Parents, p("PARENTS"))
+        assertNull(p("PARENT ADD 12"))
+        assertNull(p("PARENT ADD"))
+        assertEquals("PARENT ADD", ReplyParser.parse("[KidGuard] PARENT ADD: 보호자 번호: 010").verb)
+    }
+
+    @Test fun `status carries the child's number`() {
+        assertEquals("010-5555-6666", KidStatus.parse("[KidGuard] 폰시각 10:00 | DO=예 | 번호 010-5555-6666")?.phone)
+    }
+}
