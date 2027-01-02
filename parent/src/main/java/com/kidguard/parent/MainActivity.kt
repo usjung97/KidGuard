@@ -184,6 +184,17 @@ class MainActivity : Activity() {
             })
             if (!getSystemService(KeyguardManager::class.java).isDeviceSecure)
                 addView(ui.notice("이 휴대폰에 화면 잠금이 없습니다. 이 앱이 자녀 폰의 열쇠가 되므로 꼭 설정해 주세요.", Tone.DANGER, "⚠️"))
+            // 자녀 폰이 없어도 쓰는 기능
+            addView(ui.sectionLabel("기본 기능"))
+            addView(ui.listCard(listOfNotNull(
+                ui.row("앱 업데이트", "이 앱의 새 버전 받기", if (parentUpdateAvailable()) "새 버전" else AppUpdater.installedVersionName(this@MainActivity), "⬆️",
+                    if (parentUpdateAvailable()) Tone.WARNING else Tone.NEUTRAL) { nav.push(updateScreen()) },
+                ui.row("명령 설명", "자녀 폰에 보낼 수 있는 명령과 예시", null, "📖", Tone.NEUTRAL) { nav.push(commandGuideScreen()) },
+                ui.row("Google OTP 열기", "예비 열쇠 앱 (없으면 설치 안내)", null, "🔑", Tone.NEUTRAL) { openGoogleOtp() },
+                if (Kids.configured(this@MainActivity).isNotEmpty() || Kids.ids(this@MainActivity).size > 1)
+                    ui.row("자녀 관리", "자녀 폰 고르기·추가·지우기", "${Kids.ids(this@MainActivity).size}대", "🧒", Tone.NEUTRAL) { nav.push(kidsScreen()) } else null,
+            )))
+            addView(ui.caption("KidGuard 보호자 버전 " + AppUpdater.installedVersionName(this@MainActivity)).apply { gravity = Gravity.CENTER; setPadding(0, ui.dp(16), 0, 0) })
             return@Screen
         }
 
@@ -331,7 +342,10 @@ class MainActivity : Activity() {
                 addView(ui.caption("처음 한 번은 Android가 'KidGuard 보호자'의 앱 설치를 허용할지 묻습니다. 허용을 켜고 돌아오면 업데이트 창이 뜹니다. 설정과 연결은 그대로 남습니다.").apply { setPadding(0, ui.dp(8), 0, 0) })
             }
         })
-        addView(ui.card {
+        if (!store.isConfigured) addView(ui.card {
+            addView(ui.heading("자녀 폰 (KidGuard)"))
+            addView(ui.body("자녀 폰과 연결한 뒤 이 화면에서 자녀 폰도 업데이트할 수 있습니다. 아직 KidGuard가 없는 자녀 폰은 '자녀 폰 등록 QR'로 최신 버전을 설치합니다.").apply { setPadding(0, ui.dp(6), 0, 0) })
+        }) else addView(ui.card {
             addView(ui.heading("자녀 폰 (KidGuard)"))
             addView(ui.fact("자녀 폰 버전", store.kidVersion ?: "알 수 없음"))
             addView(ui.body("자녀 폰이 직접 새 버전을 받아 확인 창 없이 설치합니다. 자녀 폰이 Wi-Fi나 데이터에 연결돼 있어야 하고, 끝나면 '업데이트 완료' 문자가 옵니다. 설정은 그대로 남습니다.").apply { setPadding(0, ui.dp(8), 0, ui.dp(4)) })
@@ -1364,6 +1378,7 @@ class MainActivity : Activity() {
 
     /** 명령 설명: 묶음별 명령 형식, 뜻, 예시(누르면 입력칸에 채움), 주의점. */
     internal fun commandGuideScreen(): Screen = Screen("명령 설명", "예시를 누르면 입력칸에 채워집니다", autoRefresh = false) {
+        if (!store.isConfigured) addView(ui.notice("자녀 폰과 연결하기 전에는 읽기만 할 수 있습니다. 연결한 뒤 '직접 명령 (고급)'에서 보냅니다.", Tone.NEUTRAL, "📖"))
         addView(ui.notice("이 앱에서는 명령만 넣으면 됩니다. 'KG'와 OTP·비상 코드는 앱이 붙입니다. 예시를 누르면 직접 명령 입력칸에 채워지고, 바로 보내지는 않습니다.", Tone.INFO, "ℹ️"))
         kidguard.core.CommandGuide.GROUPS.forEach { g ->
             val open = g.title in openGroups
@@ -1375,7 +1390,10 @@ class MainActivity : Activity() {
                     addView(ui.text(e.format + if (e.dangerous) "  ⚠️" else "", 15f, if (e.dangerous) Tone.DANGER.fg else Palette.TEXT, bold = true).apply { typeface = android.graphics.Typeface.MONOSPACE })
                     addView(ui.body(e.meaning).apply { setPadding(0, ui.dp(4), 0, 0) })
                     e.note?.let { addView(ui.caption(it).apply { setPadding(0, ui.dp(4), 0, 0) }) }
-                    addView(ui.chips(e.examples.map { ex -> ui.chip(ex, false) { commandDraft = ex; nav.back(); nav.replace(advancedScreen()); Dialogs.toast(this@MainActivity, "입력칸에 넣었습니다: $ex") } }).apply { setPadding(0, ui.dp(6), 0, 0) })
+                    addView(ui.chips(e.examples.map { ex -> ui.chip(ex, false) {
+                        if (!store.isConfigured) { Dialogs.toast(this@MainActivity, "자녀 폰과 연결한 뒤 보낼 수 있습니다"); return@chip }
+                        commandDraft = ex; nav.back(); nav.replace(advancedScreen()); Dialogs.toast(this@MainActivity, "입력칸에 넣었습니다: $ex")
+                    } }).apply { setPadding(0, ui.dp(6), 0, 0) })
                 })
             }
         }

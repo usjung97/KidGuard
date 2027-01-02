@@ -184,6 +184,17 @@ class ParentScreensTest {
         a.nav.back(); a.nav.replace(a.advancedScreen()); Shot.screen(a, "parent-21-advanced")
     }
 
+    @Test fun basicFeaturesBeforeLinking() {
+        // 자녀 폰을 연결하기 전에도 업데이트·명령 설명을 쓸 수 있다
+        val a = launch()
+        org.junit.Assert.assertFalse(store.isConfigured)
+        Shot.screen(a, "parent-01-home-first-run")
+        a.nav.push(a.updateScreen()); Shot.screen(a, "parent-44-update-before-linking")
+        org.junit.Assert.assertEquals("앱 업데이트", a.nav.current?.title)
+        a.nav.replace(a.commandGuideScreen())
+        org.junit.Assert.assertEquals("명령 설명", a.nav.current?.title)
+    }
+
     @Test fun resumableLinking() {
         // 새 자녀: QR 에 이름·번호가 있으면 번호 입력 없이 확인만
         val a = launch()
