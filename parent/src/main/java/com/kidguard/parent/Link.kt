@@ -52,6 +52,15 @@ class ParentStore private constructor(private val prefs: SharedPreferences) {
         set(v) = prefs.edit().putString("received_codes", v.joinToString(" ")).putLong("received_codes_at", System.currentTimeMillis()).apply()
     val receivedCodesAt: Long get() = prefs.getLong("received_codes_at", 0)
 
+    /**
+     * 잠시 끄기·다시 켜기 답장으로 안 보호 상태 (ReplyParser.protectionUntil 값)와 받은 시각.
+     * 상태 문자보다 새로우면 이것을 쓴다 (답장이 오면 '지금 상태 확인' 없이도 바로 보이게).
+     */
+    var protectionUntil: Long
+        get() = prefs.getLong("protection_until", 0)
+        set(v) = prefs.edit().putLong("protection_until", v).putLong("protection_at", System.currentTimeMillis()).apply()
+    val protectionAt: Long get() = prefs.getLong("protection_at", 0)
+
     /** 마지막으로 받은 상태 문자와 받은 시각. */
     var lastStatusText: String
         get() = prefs.getString("status_text", "")!!
@@ -223,6 +232,7 @@ object Link {
         store.addLog(ParentStore.Entry(now, false, text, net))
         if (text.contains("폰시각")) { store.lastStatusText = text; store.lastStatusAt = now }
         ReplyParser.updatedVersion(text)?.let { store.kidVersionFromUpdate = it } // 업데이트가 끝나면 바로 새 버전 표시
+        ReplyParser.protectionUntil(text, now)?.let { store.protectionUntil = it } // 잠시 끄기·다시 켜기 결과를 바로 표시
         remember(store, text, now)
         store.awaiting = null
 

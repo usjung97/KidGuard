@@ -205,6 +205,23 @@ object ReplyParser {
     fun updatedVersion(text: String): String? =
         Regex("UPDATE:\\s*완료\\s+\\S+\\s*→\\s*(\\S+)").find(text)?.groupValues?.get(1)
 
+    /**
+     * 잠시 끄기·다시 켜기 답장에서 보호 상태: 일시 해제가 끝나는 시각(ms),
+     * [SUSPENDED_FOREVER](다시 켤 때까지), 0(다시 켜짐). 해당 답장이 아니거나 실패했으면 null.
+     */
+    fun protectionUntil(text: String, nowMs: Long): Long? {
+        val r = parse(text)
+        return when (r.verb) {
+            "SUSPEND" -> if (!r.body.startsWith("✓")) null
+                else if (r.body.contains("다시 켤 때까지")) SUSPENDED_FOREVER
+                else Regex("(\\d+)분 동안").find(r.body)?.groupValues?.get(1)?.toLong()?.let { nowMs + it * 60_000L }
+            "RESUME" -> if (r.body.startsWith("보호 기능을 다시 켰습니다") || r.body.startsWith("다시 켰지만")) 0L else null
+            else -> null
+        }
+    }
+
+    const val SUSPENDED_FOREVER = -1L
+
     /** 자녀 폰 답장을 사람이 읽는 말로. 상태 문자는 요약해서. */
     fun describeReply(text: String): String {
         KidStatus.parse(text)?.let { s ->

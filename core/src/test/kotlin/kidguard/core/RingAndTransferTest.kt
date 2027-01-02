@@ -79,3 +79,15 @@ class RecoveryWindowTest {
         assertTrue("RELEASE" in SmsGate.MASTER_FORBIDDEN)
     }
 }
+
+class ProtectionReplyTest {
+    @Test fun `suspend and resume replies give the protection state`() {
+        val now = 1_000_000L
+        assertEquals(now + 30 * 60_000L, ReplyParser.protectionUntil("[KidGuard] SUSPEND: ✓ 보호 기능을 30분 동안 껐습니다", now))
+        assertEquals(ReplyParser.SUSPENDED_FOREVER, ReplyParser.protectionUntil("[KidGuard] SUSPEND: ✓ 보호 기능을 다시 켤 때까지 껐습니다", now))
+        assertEquals(0L, ReplyParser.protectionUntil("[KidGuard] RESUME: 보호 기능을 다시 켰습니다", now))
+        assertEquals(0L, ReplyParser.protectionUntil("[KidGuard] RESUME: 다시 켰지만 1개 항목 실패: ✗ VPN", now))
+        assertNull(ReplyParser.protectionUntil("[KidGuard] SUSPEND: ✗ Device Owner가 아님", now))
+        assertNull(ReplyParser.protectionUntil("[KidGuard] OPEN: OK 30분", now))
+    }
+}

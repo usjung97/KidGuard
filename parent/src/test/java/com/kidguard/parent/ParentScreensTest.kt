@@ -77,6 +77,19 @@ class ParentScreensTest {
         ).forEach { (name, screen) -> a.nav.push(screen()); Shot.screen(a, name); a.nav.back() }
     }
 
+    @Test fun suspendResult() {
+        configure()
+        val a = launch()
+        // 잠시 끄기 답장이 오면 '지금 상태 확인' 없이도 그 화면에 바로 보인다
+        a.nav.push(a.suspendScreen())
+        Link.onReply(app, "[KidGuard] SUSPEND: ✓ 보호 기능을 30분 동안 껐습니다")
+        org.junit.Assert.assertEquals(true, a.protection()?.suspended)
+        a.nav.refresh(force = true); Shot.screen(a, "parent-32-suspend-off")
+        Link.onReply(app, "[KidGuard] RESUME: 보호 기능을 다시 켰습니다")
+        org.junit.Assert.assertEquals(false, a.protection()?.suspended)
+        a.nav.refresh(force = true); Shot.screen(a, "parent-33-suspend-on")
+    }
+
     @Test fun receivedCodes() {
         configure()
         val codes = kidguard.core.MasterCodes.generate().first

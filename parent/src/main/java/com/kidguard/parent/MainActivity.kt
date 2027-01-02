@@ -127,7 +127,7 @@ class MainActivity : Activity() {
             }
         }
         val s = System.currentTimeMillis() / 1000
-        if (store.awaiting != null && nav.depth == 1 && s % 5 == 0L) nav.refresh()
+        if (store.awaiting != null && (nav.depth == 1 || nav.current?.title == SUSPEND_TITLE) && s % 5 == 0L) nav.refresh()
         if (nav.current?.title == TEST_TITLE && s % 2 == 0L) nav.refresh()
         handler.postDelayed({ tick() }, 1000)
     }
@@ -193,8 +193,8 @@ class MainActivity : Activity() {
             ui.row("사용 시간 규칙", "잠금 시간, 인터넷 차단, 앱 사용 시간", store.reply("RULES")?.let { "${store.rules.size}개" }, "⏰") { nav.push(rulesScreen()) },
             ui.row("허용 사이트", "보호 중에도 열리는 사이트", store.reply("SITES")?.let { "${store.sites.size}개" }, "🌐") { nav.push(sitesScreen()) },
             ui.row("금융·결제 앱", "은행 앱, 삼성페이가 동작하게 하기", store.reply("EXEMPTS")?.let { "${store.exempts.size}개" }, "💳") { nav.push(appsScreen()) },
-            ui.row("보호 잠시 끄기", "모든 보호 기능 일시 해제와 다시 켜기", if (st?.suspended != null) "해제 중" else null, "⏸️",
-                if (st?.suspended != null) Tone.WARNING else Tone.INFO) { nav.push(suspendScreen()) },
+            ui.row("보호 잠시 끄기", "모든 보호 기능 일시 해제와 다시 켜기", if (protection()?.suspended == true) "해제 중" else null, "⏸️",
+                if (protection()?.suspended == true) Tone.WARNING else Tone.INFO) { nav.push(suspendScreen()) },
             ui.row("매일 상태 보고", "자녀 폰이 매일 보내는 상태 문자", null, "📨") { nav.push(reportScreen()) },
             ui.row("비상 마스터키", "이 휴대폰을 쓸 수 없을 때 쓰는 1회용 코드", st?.masterLeft?.let { "${it}개 남음" }, "🗝️",
                 if ((st?.masterLeft ?: 9) <= 2) Tone.WARNING else Tone.INFO) { nav.push(masterScreen()) },
@@ -407,8 +407,9 @@ class MainActivity : Activity() {
             System.currentTimeMillis() - store.lastStatusAt > 26 * 3_600_000L ->
                 Quad("하루 넘게 소식이 없습니다", "$ago 확인 · 전원, 신호, 초기화 여부를 확인하세요", Tone.DANGER, "❗")
             s.deviceOwner == false -> Quad("보호가 꺼져 있습니다", "자녀 폰의 관리 권한이 없습니다 · $ago 확인", Tone.DANGER, "⚠️")
-            s.suspended != null -> Quad("보호 일시 해제 중", "${s.suspended} · $ago 확인$clockWarn", Tone.WARNING, "⏸️")
-            s.vpnOn == false -> Quad("사이트 필터가 꺼져 있습니다", "${s.now ?: ""} · $ago 확인$clockWarn", Tone.WARNING, "⚠️")
+            protection()?.suspended == true -> protection()!!.let { p -> Quad("보호 일시 해제 중", "${p.text} · ${agoText(p.at)} 확인$clockWarn", Tone.WARNING, "⏸️") }
+            // 잠시 끄기 중의 상태 문자(필터 꺼짐)보다 '다시 켜기' 답장이 새로우면 경고하지 않는다
+            s.vpnOn == false && store.protectionAt <= store.lastStatusAt -> Quad("사이트 필터가 꺼져 있습니다", "${s.now ?: ""} · $ago 확인$clockWarn", Tone.WARNING, "⚠️")
             else -> Quad("보호 중", "${s.now ?: "제한 없음"}${s.usage?.let { " · 오늘 $it" } ?: ""}\n$ago 확인$clockWarn", Tone.SUCCESS, "🛡️")
         }
     }
@@ -701,21 +702,49 @@ class MainActivity : Activity() {
 
     // ================= 보호 잠시 끄기 =================
 
-    internal fun suspendScreen(): Screen = Screen("보호 잠시 끄기") {
-        val st = store.lastStatus
-        if (st?.suspended != null) addView(ui.hero("보호 일시 해제 중", st.suspended, Tone.WARNING, "⏸️"))
-        addView(ui.notice("잠시 끄면 자녀 폰의 사이트 필터, 사용 시간 규칙, 설정 제한이 꺼집니다. 관리 권한과 앱 삭제·초기화 차단, 문자 명령은 그대로 유지되어 언제든 다시 켤 수 있습니다.", Tone.NEUTRAL, "ℹ️"))
+    internal fun suspendScreen(): Screen = Screen(SUSPEND_TITLE) {
+        val p = protection()
+        when {
+            p == null -> addView(ui.hero("아직 상태를 모릅니다", "'지금 상태 확인'을 눌러 주세요", Tone.NEUTRAL, "📱"))
+            p.suspended -> addView(ui.hero("보호 일시 해제 중", "${p.text} · ${agoText(p.at)} 확인", Tone.WARNING, "⏸️"))
+            else -> addView(ui.hero("보호 중", (p.note?.let { "$it · " } ?: "") + "${agoText(p.at)} 확인", Tone.SUCCESS, "🛡️"))
+        }
         pendingOrLastReply(this)
-        addView(ui.button("잠시 끄기") {
+        // 방금 받은 잠시 끄기·다시 켜기 결과 (실패했으면 그 이유)
+        if (store.awaiting == null) store.log().lastOrNull { !it.outgoing }?.takeIf {
+            ReplyParser.parse(it.text).verb in setOf("SUSPEND", "RESUME") && System.currentTimeMillis() - it.atMs < 30 * 60_000L
+        }?.let { e ->
+            val ok = ReplyParser.protectionUntil(e.text, e.atMs) != null
+            addView(ui.notice("${hm(e.atMs)} 자녀 폰 답장 · ${ReplyParser.describeReply(e.text)}", if (ok) Tone.SUCCESS else Tone.DANGER, if (ok) "✅" else "⚠️"))
+        }
+        addView(ui.notice("잠시 끄면 자녀 폰의 사이트 필터, 사용 시간 규칙, 설정 제한이 꺼집니다. 관리 권한과 앱 삭제·초기화 차단, 문자 명령은 그대로 유지되어 언제든 다시 켤 수 있습니다.", Tone.NEUTRAL, "ℹ️"))
+        addView(ui.button("잠시 끄기", if (p?.suspended == true) ButtonStyle.SECONDARY else ButtonStyle.PRIMARY) {
             Dialogs.duration(this@MainActivity, "얼마 동안 끌까요?", listOf(30, 60, 120, 240), 1440, "다시 켤 때까지") { m ->
                 if (m == null) Dialogs.confirm(this@MainActivity, "다시 켤 때까지 끕니다", "'다시 켜기'를 누를 때까지 자녀 폰의 보호 기능이 꺼집니다.", "끄기") { send("SUSPEND ALL") }
                 else send("SUSPEND $m")
             }
         })
-        addView(ui.button("다시 켜기", ButtonStyle.SECONDARY) { send("RESUME") })
+        addView(ui.button("다시 켜기", if (p?.suspended == true) ButtonStyle.PRIMARY else ButtonStyle.SECONDARY) { send("RESUME") })
+        addView(ui.button("지금 상태 확인", ButtonStyle.TEXT) { send("STATUS") })
     }
 
-    // ================= 매일 상태 보고 =================
+    /** 자녀 폰 보호 상태: suspended, 설명("14:30까지"), 확인 시각, 덧붙일 말. */
+    internal data class Protection(val suspended: Boolean, val text: String, val at: Long, val note: String? = null)
+
+    /** 상태 문자와 잠시 끄기·다시 켜기 답장 중 새로운 쪽으로 본 보호 상태. 모르면 null. */
+    internal fun protection(now: Long = System.currentTimeMillis()): Protection? {
+        if (store.protectionAt > store.lastStatusAt) {
+            val u = store.protectionUntil
+            return when {
+                u == ReplyParser.SUSPENDED_FOREVER -> Protection(true, "다시 켤 때까지", store.protectionAt)
+                u > now -> Protection(true, "${hm(u)}까지 · 그때 자동으로 켜집니다", store.protectionAt)
+                u == 0L -> Protection(false, "", store.protectionAt, "다시 켰습니다")
+                else -> Protection(false, "", store.protectionAt, "${hm(u)}에 자동으로 다시 켜졌습니다")
+            }
+        }
+        val st = store.lastStatus ?: return null
+        return Protection(st.suspended != null, st.suspended.orEmpty(), store.lastStatusAt)
+    }
 
     internal fun reportScreen(): Screen = Screen("매일 상태 보고") {
         addView(ui.notice("자녀 폰이 정한 시각에 이 휴대폰으로 상태 문자를 보냅니다. 보고가 오지 않으면 전원이 꺼졌거나 초기화됐을 수 있습니다.", Tone.NEUTRAL, "ℹ️"))
@@ -958,6 +987,7 @@ class MainActivity : Activity() {
         private const val REQ_AUTH = 1
         private const val REQ_SMS = 2
         private const val TEST_TITLE = "연결 시험"
+        private const val SUSPEND_TITLE = "보호 잠시 끄기"
         /** Google OTP (영어 이름 Google Authenticator) */
         private const val GOOGLE_OTP = "com.google.android.apps.authenticator2"
     }
