@@ -101,6 +101,8 @@ class PolicyManager(private val context: Context) {
                 }
             }
         }
+        // 보호를 잠시 끈 동안 도는 "보호자 연결" 서비스를 알림·작업 관리자에서 멈추지 못하게 한다 (Android 11+)
+        if (Build.VERSION.SDK_INT >= 30) step("KidGuard 중지 막기") { dpm.setUserControlDisabledPackages(admin, listOf(pkg)) }
 
         val dialer = defaultDialer()
         step("잠금 화면에서 전화 허용 (${dialer ?: "전화 앱 못 찾음"})") {
@@ -216,6 +218,7 @@ class PolicyManager(private val context: Context) {
         runCatching { dpm.setUninstallBlocked(admin, pkg, false) }
         @Suppress("DEPRECATION")
         runCatching { dpm.clearDeviceOwnerApp(pkg) }.onFailure { log += "Device Owner 해제 실패: $it" }
+        RemoteService.update(context) // 관리 권한이 없으면 멈춘다
         log += if (isDeviceOwner) "✗ 아직 Device Owner" else "✓ 해제됨. 이제 앱을 지울 수 있습니다"
         return log
     }

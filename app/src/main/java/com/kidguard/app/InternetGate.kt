@@ -36,6 +36,7 @@ object InternetGate {
                     .onFailure { Log.w(TAG, "startService failed (always-on에 맡김): $it") }
             }
         }
+        RemoteService.update(context)
     }
 
     fun open(context: Context, minutes: Int) {

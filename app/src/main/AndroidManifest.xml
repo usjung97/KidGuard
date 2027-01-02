@@ -13,6 +13,9 @@
     <!-- 유심·번호 변경 알아채기 (보호 시작 때 관리 권한으로 허용) -->
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.READ_PHONE_NUMBERS" />
+    <!-- 보호를 잠시 끈 동안에도 인터넷 제어를 이어 가는 서비스 (RemoteService) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- 알람 울리기의 진동 -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- 사용 시간 규칙·지금 잠그기를 제때 풀고 걸기 위한 정확한 알람 (스토어 배포가 아니므로 USE_EXACT_ALARM 사용) -->
@@ -145,6 +148,15 @@
             android:name=".StatusReport$DailyReceiver"
             android:directBootAware="true"
             android:exported="false" />
+
+        <service
+            android:name=".RemoteService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Parental control: keeps the guardian's encrypted remote-command channel open while the content filter VPN is paused" />
+        </service>
 
         <service
             android:name=".FilterVpnService"

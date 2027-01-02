@@ -33,7 +33,7 @@ class FilterVpnService : VpnService() {
     @Volatile private var allow = DomainAllowlist()
     @Volatile private var allowVersion = -1
 
-    override fun onCreate() { super.onCreate(); running = this; Remote.start(this) }
+    override fun onCreate() { super.onCreate(); running = this; Remote.start(this); RemoteService.update(this) }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (Store.get(this).isOpen()) { shutdown(); return START_NOT_STICKY }
@@ -133,6 +133,7 @@ class FilterVpnService : VpnService() {
     override fun onDestroy() {
         stopTunnel(); pool.shutdownNow()
         if (running === this) running = null
+        RemoteService.update(this) // 필터가 꺼진 동안에는 인터넷 제어를 따로 이어 간다
         super.onDestroy()
     }
 
